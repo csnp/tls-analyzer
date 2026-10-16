@@ -618,8 +618,23 @@ const htmlTemplate = `<!DOCTYPE html>
                     {{.Name}}
                 </div>
                 <div class="vuln-desc">{{.Description}}</div>
+                {{if .Affected}}
+                <div class="vuln-desc">
+                    <strong>Affected:</strong>
+                    {{range $i, $item := .Affected}}{{if $i}}, {{end}}<code>{{$item}}</code>{{end}}
+                </div>
+                {{end}}
+                {{$sev := .Severity}}{{range $.Grade.Penalties}}{{if eq .Severity $sev}}
+                <div class="vuln-desc"><strong>Penalty:</strong> -{{.PointsEach}}, removed once this is fixed</div>
+                {{end}}{{end}}
+                {{if .Verify}}
                 <div class="vuln-remedy">
-                    <strong>Remediation:</strong> {{.Remediation}}
+                    <strong>Verify:</strong> <code>{{.Verify}}</code>
+                    {{if .VerifyExpected}}<div>{{.VerifyExpected}}</div>{{end}}
+                </div>
+                {{end}}
+                <div class="vuln-remedy">
+                    <strong>Fix:</strong> {{.Remediation}}
                 </div>
             </div>
             {{end}}

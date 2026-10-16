@@ -231,14 +231,30 @@ type Fingerprints struct {
 }
 
 // Vulnerability represents a detected security vulnerability.
+//
+// One finding is one cause. A configuration line that admits several cipher
+// suites is one finding listing each of them in Affected, not one finding per
+// suite, so the vulnerability penalty charges the cause once.
 type Vulnerability struct {
 	ID          string   `json:"id"`
 	Name        string   `json:"name"`
 	Severity    Severity `json:"severity"`
 	Description string   `json:"description"`
+
+	// Affected lists every item this finding covers, such as each accepted
+	// cipher suite that shares the cause. Empty for a finding about one thing.
+	Affected []string `json:"affected,omitempty"`
+
 	CVE         string   `json:"cve,omitempty"`
 	References  []string `json:"references,omitempty"`
 	Remediation string   `json:"remediation"`
+
+	// Verify is a command the reader can run to see the condition for
+	// themselves, filled in with the scanned host, port and server name.
+	// VerifyExpected says in one line what it shows now and what it shows once
+	// the finding is fixed.
+	Verify         string `json:"verify"`
+	VerifyExpected string `json:"verifyExpected,omitempty"`
 }
 
 // Severity represents the severity level of a finding.

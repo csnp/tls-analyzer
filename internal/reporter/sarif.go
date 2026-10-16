@@ -171,7 +171,7 @@ func (r *SARIFReporter) buildRules(result *types.ScanResult) []sarifRule {
 			Name:             v.Name,
 			ShortDescription: sarifMessage{Text: v.Name},
 			FullDescription:  sarifMessage{Text: v.Description},
-			Help:             sarifMessage{Text: v.Remediation},
+			Help:             sarifMessage{Text: findingHelp(v)},
 			DefaultConfig: sarifRuleConfig{
 				Level: severityToSARIF(v.Severity),
 			},
@@ -253,6 +253,19 @@ func (r *SARIFReporter) buildResults(result *types.ScanResult) []sarifResult {
 	}
 
 	return results
+}
+
+// findingHelp is a rule's help text: how to see the condition, then how to fix
+// it, so a CI system showing the rule shows both.
+func findingHelp(v types.Vulnerability) string {
+	if v.Verify == "" {
+		return v.Remediation
+	}
+	help := "Verify: " + v.Verify + "\n"
+	if v.VerifyExpected != "" {
+		help += v.VerifyExpected + "\n"
+	}
+	return help + "\nFix: " + v.Remediation
 }
 
 func severityToSARIF(sev types.Severity) string {

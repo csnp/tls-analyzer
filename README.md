@@ -226,14 +226,14 @@ Sample terminal output:
 
   Target: example.com
   IP: 104.20.23.154
-  Scanned: 2026-07-30 14:11:25 MDT
-  Duration: 143.383583ms
+  Scanned: 2026-10-16 14:42:39 MDT
+  Duration: 97.514416ms
 
 ───────────────────────────────────────────────────────────────
   OVERALL GRADE
 ───────────────────────────────────────────────────────────────
 
-  TLS Security:     F    (21/100)
+  TLS Security:     D    (41/100)
   Quantum Ready:    Q
                     Q+ ready, Q partial, Q- limited, QV vulnerable
 
@@ -243,8 +243,8 @@ Sample terminal output:
     Certificate          [████████████████████] 25/25
     Quantum Readiness    [████████████░░░░░░░░] 16/25
     Dimension subtotal                          66/100
-    Vulnerability penalty                       -45  (1 HIGH x 15, 6 MEDIUM x 5)
-    TLS Security score                          21/100
+    Vulnerability penalty                       -25  (1 HIGH x 15, 2 MEDIUM x 5)
+    TLS Security score                          41/100
 
 ───────────────────────────────────────────────────────────────
   CNSA 2.0 COMPLIANCE TIMELINE
@@ -252,7 +252,7 @@ Sample terminal output:
 
     Current Phase:      New NSS Systems
     Timeline Score:     84/100
-    Days to Deadline:   154
+    Days to Deadline:   76
     Next Action:        Legacy protocol still enabled: TLS 1.2
     Scope:              milestone status reports whether this server can negotiate
                         the algorithms a milestone requires. A milestone can be met
@@ -283,24 +283,60 @@ Sample terminal output:
     Status:      ✓ Valid
     Subject:     CN=example.com
     Issuer:      CN=Cloudflare TLS Issuing ECC CA 3,O=SSL Corporation,C=US
-    Valid:       2026-07-29 to 2026-10-27
+    Valid:       2026-09-26 to 2026-12-25
     Key:         ECDSA 256-bit
     Signature:   ECDSA-SHA256
-    SANs:        example.com, *.example.com
+    SANs:        "example.com", "*.example.com"
     Name check:  ✓ valid for example.com
     Chain trust: ✓ chains to a root this host trusts
     Quantum:     ✗ Quantum Vulnerable
+
+───────────────────────────────────────────────────────────────
+  VULNERABILITIES
+───────────────────────────────────────────────────────────────
+
+    [MEDIUM  ] TLS 1.1 Enabled
+              TLS 1.1 is deprecated. While more secure than TLS 1.0, it lacks modern cipher suites.
+              Penalty: -5, removed once this is fixed
+              Verify: openssl s_client -connect example.com:443 -servername example.com -tls1_1 -cipher 'DEFAULT@SECLEVEL=0' </dev/null
+                      Prints "Cipher is" and a suite name now, and "Cipher is (NONE)" once TLS 1.1 is off. LibreSSL, the openssl that macOS ships, refuses the -cipher value, so leave that option off there.
+              Fix: Turn TLS 1.1 off and keep TLS 1.2 and TLS 1.3 on. nginx: "ssl_protocols TLSv1.2 TLSv1.3;". Apache httpd: "SSLProtocol -all +TLSv1.2 +TLSv1.3". On other servers, set the minimum TLS version to 1.2.
+
+    [HIGH    ] TLS 1.0 Enabled
+              TLS 1.0 is deprecated and has known vulnerabilities including BEAST and POODLE.
+              CVE: CVE-2011-3389
+              Penalty: -15, removed once this is fixed
+              Verify: openssl s_client -connect example.com:443 -servername example.com -tls1 -cipher 'DEFAULT@SECLEVEL=0' </dev/null
+                      Prints "Cipher is" and a suite name now, and "Cipher is (NONE)" once TLS 1.0 is off. LibreSSL, the openssl that macOS ships, refuses the -cipher value, so leave that option off there.
+              Fix: Turn TLS 1.0 off and keep TLS 1.2 and TLS 1.3 on. nginx: "ssl_protocols TLSv1.2 TLSv1.3;". Apache httpd: "SSLProtocol -all +TLSv1.2 +TLSv1.3". On other servers, set the minimum TLS version to 1.2.
+
+    [MEDIUM  ] No Forward Secrecy
+              The server accepts 5 cipher suites that use RSA key exchange, which has no forward secrecy. If the server's private key is ever exposed, every recorded session that used RSA key exchange can be decrypted.
+              Affected: TLS_RSA_WITH_AES_256_CBC_SHA
+                        TLS_RSA_WITH_AES_256_GCM_SHA384
+                        TLS_RSA_WITH_AES_128_CBC_SHA
+                        TLS_RSA_WITH_AES_128_CBC_SHA256
+                        TLS_RSA_WITH_AES_128_GCM_SHA256
+              Penalty: -5, removed once this is fixed
+              Verify: openssl s_client -connect example.com:443 -servername example.com -no_tls1_3 -cipher kRSA </dev/null
+                      Prints "Cipher is" and a suite name now, and "Cipher is (NONE)" once RSA key exchange is removed.
+              Fix: Remove RSA key exchange from the cipher list by adding !kRSA to it. nginx: "ssl_ciphers HIGH:!aNULL:!MD5:!kRSA;". Apache httpd: "SSLCipherSuite HIGH:!aNULL:!MD5:!kRSA". On other servers, turn off every suite whose name starts with TLS_RSA_WITH_.
 ```
 
 Abridged by cutting whole sections, not by editing lines: the real report also
 carries the CNSA 2.0 algorithm status listing, which repeats one line per
-accepted suite, plus the protocol, cipher suite, quantum risk, vulnerability,
-recommendation and scan coverage sections, and every enumerated key exchange
-group and cipher suite. Generated with `tlsanalyzer example.com --no-color` on
-the 0.4.1 build, and re-checked against it line for line at that release.
+accepted suite, plus the protocol, cipher suite, quantum risk, recommendation and
+scan coverage sections, and every enumerated key exchange group and cipher suite.
+Generated with `tlsanalyzer example.com --no-color` on the current development
+build.
+
+Every finding carries a `Verify:` command you can run yourself, filled in with
+the scanned host, and a `Fix:` that names the setting to change. The five
+RSA key exchange suites are one finding, because one cipher list setting admits
+all of them.
 
 The score breakdown reconciles: the four dimensions total 66 of 100 points, the
-vulnerability findings deduct 45, and the headline is 66 - 45 = 21. Adding
+vulnerability findings deduct 25, and the headline is 66 - 25 = 41. Adding
 `--policy cnsa-2.0-2027` prints a second CNSA 2.0 verdict, which can disagree
 with the timeline milestone above because the two have different scope. Both
 print a scope note saying which question they answer.
@@ -359,7 +395,10 @@ The tool tracks compliance against NSA's Commercial National Security Algorithm 
 
 The score is the four dimensions above, each worth 25 points and normalised to
 100, less a vulnerability penalty of 30 points per CRITICAL finding, 15 per HIGH
-and 5 per MEDIUM. LOW and INFO findings do not move it. The report prints the
+and 5 per MEDIUM. LOW and INFO findings do not move it. A cause is counted once:
+a cipher list that admits five RSA key exchange suites is one MEDIUM finding
+listing all five, not five findings. Each finding prints the penalty it carries,
+which is removed once it is fixed. The report prints the
 subtotal, the penalty and the final score as separate lines so the arithmetic can
 be checked. A dimension that was skipped with `--skip-quantum` contributes
 neither points nor maximum, so the subtotal is normalised over what actually ran.

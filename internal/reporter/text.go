@@ -90,7 +90,7 @@ func (r *TextReporter) Report(w io.Writer, result *types.ScanResult) error {
 
 	// Vulnerabilities
 	if len(result.Vulnerabilities) > 0 {
-		r.printVulnerabilities(w, result.Vulnerabilities)
+		r.printVulnerabilities(w, result.Vulnerabilities, result.Grade.Penalties)
 	}
 
 	// Recommendations
@@ -595,7 +595,19 @@ func (r *TextReporter) printQuantumRisk(w io.Writer, qr types.QuantumRiskAssessm
 	}
 }
 
-func (r *TextReporter) printVulnerabilities(w io.Writer, vulns []types.Vulnerability) {
+// penaltyPoints returns what one finding of the given severity costs, read from
+// the grade's own itemised penalty so the per-finding line and the penalty line
+// in the score breakdown cannot disagree. Zero when that severity carries none.
+func penaltyPoints(penalties []types.GradePenalty, sev types.Severity) int {
+	for _, p := range penalties {
+		if p.Severity == sev {
+			return p.PointsEach
+		}
+	}
+	return 0
+}
+
+func (r *TextReporter) printVulnerabilities(w io.Writer, vulns []types.Vulnerability, penalties []types.GradePenalty) {
 	fmt.Fprintf(w, "%s\n", r.color(colorBold, "───────────────────────────────────────────────────────────────"))
 	fmt.Fprintf(w, "  %s\n", r.color(colorBold+colorRed, "VULNERABILITIES"))
 	fmt.Fprintf(w, "%s\n\n", r.color(colorBold, "───────────────────────────────────────────────────────────────"))
@@ -627,6 +639,22 @@ func (r *TextReporter) printVulnerabilities(w io.Writer, vulns []types.Vulnerabi
 		fmt.Fprintf(w, "              %s\n", v.Description)
 		if v.CVE != "" {
 			fmt.Fprintf(w, "              CVE: %s\n", v.CVE)
+		}
+		for i, item := range v.Affected {
+			label := "Affected:"
+			if i > 0 {
+				label = "         "
+			}
+			fmt.Fprintf(w, "              %s %s\n", label, item)
+		}
+		if points := penaltyPoints(penalties, v.Severity); points > 0 {
+			fmt.Fprintf(w, "              Penalty: -%d, removed once this is fixed\n", points)
+		}
+		if v.Verify != "" {
+			fmt.Fprintf(w, "              Verify: %s\n", v.Verify)
+			if v.VerifyExpected != "" {
+				fmt.Fprintf(w, "                      %s\n", v.VerifyExpected)
+			}
 		}
 		fmt.Fprintf(w, "              Fix: %s\n\n", v.Remediation)
 	}

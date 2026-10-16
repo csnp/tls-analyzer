@@ -5,6 +5,49 @@ All notable changes to QRAMM TLS Analyzer are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **One configuration cause is now one finding, so it is penalised once.** The
+  cipher suite checks produced a finding for every suite they matched, and the
+  vulnerability penalty counts findings, so one cipher list setting admitting
+  five RSA key exchange suites cost five MEDIUM penalties. `NO_PFS`,
+  `DEPRECATED_CIPHER` and `WEAK_CIPHER` are now one finding each, with the
+  severity each had before, listing every matching suite in a new `affected`
+  field (JSON) and an `Affected:` list (text, HTML). `DEPRECATED_CIPHER` keeps
+  each suite's own reason, such as Sweet32 for 3DES. The penalty table itself
+  is unchanged. Measured on the same day with a 0.4.1 build (before) and with
+  this change (after), reading the numbers out of `--format json`:
+
+  | target | before | after |
+  |---|---|---|
+  | example.com | penalty 45 (1 HIGH, 6 MEDIUM), F 21 | penalty 25 (1 HIGH, 2 MEDIUM), D 41 |
+  | local server, self-signed RSA certificate, TLS 1.2 and 1.3, four RSA key exchange suites | penalty 35 (1 HIGH, 4 MEDIUM), F 21 | penalty 20 (1 HIGH, 1 MEDIUM), F 36 |
+
+  **If you key on finding ids, these three changed.** They used to carry the
+  suite name (`NO_PFS_TLS_RSA_WITH_AES_128_GCM_SHA256`); they are now exactly
+  `NO_PFS`, `DEPRECATED_CIPHER` and `WEAK_CIPHER`, and the suites are in
+  `affected`. SARIF rule ids changed the same way.
+
+### Added
+
+- **Every finding now carries a Verify command beside its Fix.** A new `verify`
+  field (JSON) holds an `openssl s_client` command filled in with the scanned
+  host, port and server name, and `verifyExpected` says in one line what it
+  prints now and what it prints once the finding is fixed. The text report
+  prints it as `Verify:`, SARIF puts Verify and Fix in each rule's help, and
+  HTML shows both in its findings list.
+- **The protocol and cipher fixes name the setting to change.** `TLS10_ENABLED`,
+  `TLS11_ENABLED`, `SSL3_ENABLED`, `NO_TLS13`, `NO_PFS`, `DEPRECATED_CIPHER` and
+  `WEAK_CIPHER` give the line for nginx (`ssl_protocols`, `ssl_ciphers`) and
+  Apache httpd (`SSLProtocol`, `SSLCipherSuite`), plus one sentence for other
+  servers. Certificate findings keep their sentence, since a reissue is not one
+  line, and gain a Verify.
+- **Each finding prints the penalty it carries** (`Penalty: -5, removed once
+  this is fixed`) in the text and HTML reports, read from the same table the
+  score breakdown uses.
+
 ## [0.4.1] - 2026-08-05
 
 **A patch, and it is safe to take unattended, with one exception noted below.**
