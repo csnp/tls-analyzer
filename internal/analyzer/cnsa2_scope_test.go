@@ -18,6 +18,9 @@ const textSeparator = "───────────────────
 // opposite CNSA 2.0 verdicts in one report: a hybrid ML-KEM group is available,
 // which satisfies the timeline milestone, while 128-bit and non-forward-secret
 // suites are also still accepted, which the policy counts as violations.
+//
+// The group is ML-KEM-1024, the CNSA 2.0 parameter set. It was X25519MLKEM768,
+// which no longer meets the milestone.
 func hybridPQCWithWeakSuitesStillOffered() *types.ScanResult {
 	return &types.ScanResult{
 		Target: "mixed.example",
@@ -26,7 +29,8 @@ func hybridPQCWithWeakSuitesStillOffered() *types.ScanResult {
 			{Version: "TLS 1.2", Supported: true},
 		},
 		KeyExchanges: []types.KeyExchange{
-			{Name: "X25519MLKEM768", Type: "hybrid", PQCAlgorithm: "ML-KEM-768", QuantumSafe: true, Negotiated: true},
+			{Name: "SecP384r1MLKEM1024", Type: "hybrid", PQCAlgorithm: "ML-KEM-1024",
+				HybridClassical: "P-384", QuantumSafe: true, Negotiated: true},
 			{Name: "X25519", Type: "classical"},
 		},
 		CipherSuites: []types.CipherSuite{

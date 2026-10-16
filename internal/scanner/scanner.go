@@ -172,11 +172,7 @@ func (s *Scanner) Scan(ctx context.Context, target string) (*types.ScanResult, e
 	}
 
 	result.KeyExchanges = mergeKeyExchanges(negotiated, offered)
-	if len(skipped) > 0 {
-		result.ScanWarnings = append(result.ScanWarnings, fmt.Sprintf(
-			"key exchange groups not probed because this build of the scanner cannot offer them: %s",
-			strings.Join(skipped, ", ")))
-	}
+	recordUnprobedGroups(result, skipped)
 
 	// The protocol probe range, for the same reason: a version this scanner
 	// cannot offer is absent from the results, and absence must not be read as
@@ -431,6 +427,30 @@ func mergeKeyExchanges(negotiated, offered []types.KeyExchange) []types.KeyExcha
 // would misreport a capable server as lacking post-quantum support.
 func toolchainSupportsGroup(id tls.CurveID) bool {
 	return !strings.HasPrefix(id.String(), "CurveID(")
+}
+
+// recordUnprobedGroups notes the groups this build could not offer.
+//
+// The warning is for a reader. UnprobedKeyExchanges is for the analyzers: a
+// CNSA 2.0 check that requires ML-KEM-1024 needs to tell a server that refused
+// SecP384r1MLKEM1024 from a build that never offered it, and the warning text
+// was the only record of the second.
+func recordUnprobedGroups(result *types.ScanResult, skipped []string) {
+	if len(skipped) == 0 {
+		return
+	}
+	result.ScanWarnings = append(result.ScanWarnings, fmt.Sprintf(
+		"key exchange groups not probed because this build of the scanner cannot offer them: %s",
+		strings.Join(skipped, ", ")))
+
+	for _, name := range skipped {
+		for id, info := range tlsGroups {
+			if info.name == name {
+				result.UnprobedKeyExchanges = append(result.UnprobedKeyExchanges, *keyExchangeFromGroup(id))
+				break
+			}
+		}
+	}
 }
 
 // probeKeyExchangeGroups determines which key exchange groups the server

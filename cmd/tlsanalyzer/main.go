@@ -34,20 +34,21 @@ var (
 
 // CLI flags
 var (
-	outputFormat string
-	outputFile   string
-	timeout      int
-	noColor      bool
-	jsonCompact  bool
-	port         int
-	sni          string
-	skipVulns    bool
-	skipQuantum  bool
-	skipCNSA2    bool
-	policyName   string
-	policyFile   string
-	targetsFile  string
-	concurrency  int
+	outputFormat  string
+	outputFile    string
+	timeout       int
+	noColor       bool
+	jsonCompact   bool
+	port          int
+	sni           string
+	skipVulns     bool
+	skipQuantum   bool
+	skipCNSA2     bool
+	cnsa2Category string
+	policyName    string
+	policyFile    string
+	targetsFile   string
+	concurrency   int
 )
 
 // Exit codes. A compliance check that cannot fail a build is not a gate, and
@@ -203,6 +204,7 @@ Examples:
   tlsanalyzer example.com --format html -o report.html
   tlsanalyzer example.com --format cbom -o inventory.json
   tlsanalyzer example.com --policy cnsa-2.0-2027
+  tlsanalyzer vpn.example.com --cnsa2-category network
   tlsanalyzer --targets hosts.txt --format json`
 }
 
@@ -329,6 +331,9 @@ func init() {
 		"Skip quantum risk assessment")
 	rootCmd.Flags().BoolVar(&skipCNSA2, "skip-cnsa2", false,
 		"Skip CNSA 2.0 compliance analysis")
+	rootCmd.Flags().StringVar(&cnsa2Category, "cnsa2-category", "",
+		"What the target is, for the CNSA 2.0 dates: web (web servers and cloud services) or "+
+			"network (networking equipment such as VPNs and routers). Unset lists both")
 
 	// Policy options
 	rootCmd.Flags().StringVar(&policyName, "policy", "",
@@ -427,7 +432,7 @@ func runScan(cmd *cobra.Command, args []string) error {
 
 	// Create scanner and analyzers
 	s := scanner.New(cfg)
-	cnsa2Analyzer := analyzer.NewCNSA2Analyzer()
+	cnsa2Analyzer := newCNSA2Analyzer()
 	policyEvaluator := analyzer.NewPolicyEvaluator()
 
 	// Determine if batch mode
@@ -438,6 +443,15 @@ func runScan(cmd *cobra.Command, args []string) error {
 
 	// Batch mode
 	return scanBatchTargets(ctx, s.Scan, cnsa2Analyzer, policyEvaluator, targets, policy, output)
+}
+
+// newCNSA2Analyzer builds the timeline analyzer for the NSA product category
+// named by --cnsa2-category. An empty value means the category was not stated,
+// and the timeline then lists the dates for both web and network equipment.
+func newCNSA2Analyzer() *analyzer.CNSA2Analyzer {
+	a := analyzer.NewCNSA2Analyzer()
+	a.Category = cnsa2Category
+	return a
 }
 
 // scanFunc performs one scan.
@@ -695,6 +709,13 @@ func validateFlags(cmd *cobra.Command) error {
 
 	if timeout < 1 {
 		return fmt.Errorf("--timeout: invalid value %d: must be at least 1 second", timeout)
+	}
+
+	// The NSA gives web servers and networking equipment different CNSA 2.0
+	// dates, so an unrecognized category must not quietly fall back to listing
+	// both.
+	if _, err := analyzer.ParseCNSA2Category(cnsa2Category); err != nil {
+		return fmt.Errorf("--cnsa2-category: %w", err)
 	}
 
 	// Both flags name a policy and only one can be applied. --policy-file won

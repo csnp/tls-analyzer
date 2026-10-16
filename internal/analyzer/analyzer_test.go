@@ -73,12 +73,15 @@ func createQuantumReadyResult() *types.ScanResult {
 			},
 		},
 		KeyExchanges: []types.KeyExchange{
+			// CNSA 2.0 approves Level V parameters only, so a quantum-ready
+			// fixture uses ML-KEM-1024 and ML-DSA-87. It used ML-KEM-768 and
+			// ML-DSA-65, which CNSA 2.0 does not approve.
 			{
-				Name:            "X25519MLKEM768",
+				Name:            "SecP384r1MLKEM1024",
 				Type:            "hybrid",
 				QuantumSafe:     true,
-				PQCAlgorithm:    "ML-KEM-768",
-				HybridClassical: "X25519",
+				PQCAlgorithm:    "ML-KEM-1024",
+				HybridClassical: "P-384",
 			},
 		},
 		Certificate: &types.Certificate{
@@ -86,7 +89,7 @@ func createQuantumReadyResult() *types.ScanResult {
 			Issuer:             "CN=DigiCert TLS RSA SHA256 2020 CA1",
 			NotBefore:          time.Now().AddDate(0, -6, 0),
 			NotAfter:           time.Now().AddDate(0, 6, 0),
-			SignatureAlgorithm: "ML-DSA-65",
+			SignatureAlgorithm: "ML-DSA-87",
 			PublicKeyAlgorithm: "ML-DSA",
 			PublicKeyBits:      256,
 			DaysUntilExpiry:    180,
@@ -145,20 +148,29 @@ func TestCNSA2AnalyzerQuantumReady(t *testing.T) {
 }
 
 func TestCNSA2AlgorithmClassifications(t *testing.T) {
-	// Test approved key exchange algorithms
-	approvedKE := []string{"ML-KEM-768", "ML-KEM-1024", "X25519MLKEM768"}
+	// Test approved key exchange algorithms. CNSA 2.0 approves the Level V
+	// parameter set only; ML-KEM-768 and X25519MLKEM768 were listed here.
+	approvedKE := []string{"ML-KEM-1024", "SecP384r1MLKEM1024"}
 	for _, alg := range approvedKE {
 		if !CNSA2ApprovedKeyExchange[alg] {
 			t.Errorf("%s should be in CNSA2ApprovedKeyExchange", alg)
 		}
 	}
+	for _, alg := range []string{"ML-KEM-768", "X25519MLKEM768"} {
+		if CNSA2ApprovedKeyExchange[alg] {
+			t.Errorf("%s is not a CNSA 2.0 parameter set and should not be approved", alg)
+		}
+	}
 
-	// Test approved signatures
-	approvedSig := []string{"ML-DSA-65", "ML-DSA-87"}
+	// Test approved signatures. ML-DSA-65 was listed here.
+	approvedSig := []string{"ML-DSA-87"}
 	for _, alg := range approvedSig {
 		if !CNSA2ApprovedSignatures[alg] {
 			t.Errorf("%s should be in CNSA2ApprovedSignatures", alg)
 		}
+	}
+	if CNSA2ApprovedSignatures["ML-DSA-65"] {
+		t.Error("ML-DSA-65 is not a CNSA 2.0 parameter set and should not be approved")
 	}
 
 	// Test transitional algorithms
@@ -173,17 +185,23 @@ func TestCNSA2AlgorithmClassifications(t *testing.T) {
 }
 
 func TestCNSA2Milestones(t *testing.T) {
-	if len(CNSA2Milestones) != 5 {
-		t.Errorf("expected 5 CNSA 2.0 milestones, got %d", len(CNSA2Milestones))
+	// The NSA per-category timetable plus the 2027 acquisition date. The list
+	// was "Preparation Phase", "New NSS Systems", "TLS 1.3 Required", "Legacy
+	// System Update" and "Full PQC Transition": the first has no NSA source, the
+	// third is the federal TLS 1.3 date, and the last two flattened the
+	// per-category dates.
+	if len(CNSA2Milestones) != 6 {
+		t.Errorf("expected 6 CNSA 2.0 milestones, got %d", len(CNSA2Milestones))
 	}
 
 	// Check milestone names
 	expectedNames := []string{
-		"Preparation Phase",
+		"Web and cloud: support and prefer CNSA 2.0",
+		"Network equipment: support and prefer CNSA 2.0",
 		"New NSS Systems",
-		"TLS 1.3 Required",
-		"Legacy System Update",
-		"Full PQC Transition",
+		"Network equipment: CNSA 2.0 only",
+		"Web and cloud: CNSA 2.0 only",
+		"All NSS: transition complete",
 	}
 
 	for i, expected := range expectedNames {

@@ -243,10 +243,15 @@ var DefaultPolicies = map[string]Policy{
 				MinVersion:       "TLS 1.2",
 				RequiredVersions: []string{"TLS 1.3"},
 			},
+			// CNSA 2.0 approves Level V parameters only: ML-KEM-1024 for key
+			// establishment and ML-DSA-87 for signatures. These presets accepted
+			// ML-KEM-768 (and cnsa-2.0-2035 ML-DSA-65 and SLH-DSA) under the
+			// CNSA 2.0 name. SecP384r1MLKEM1024 is the one ML-KEM-1024 group the
+			// scanner probes.
 			Cipher: CipherRules{
 				MinKeySize:            256,
 				RequireForwardSecrecy: true,
-				RequiredKeyExchange:   []string{"X25519MLKEM768", "SecP384r1MLKEM1024"},
+				RequiredKeyExchange:   []string{"SecP384r1MLKEM1024"},
 			},
 			Certificate: CertificateRules{
 				MinValidityDays: 30,
@@ -257,14 +262,18 @@ var DefaultPolicies = map[string]Policy{
 				RequireHybridKeyExchange:      true,
 				MinQuantumScore:               50,
 				CNSA2TargetYear:               2027,
-				RequiredKeyExchangeAlgorithms: []string{"ML-KEM-768", "ML-KEM-1024"},
+				RequiredKeyExchangeAlgorithms: []string{"ML-KEM-1024"},
 			},
 		},
 	},
 	"cnsa-2.0-2030": {
-		Name:        "cnsa-2.0-2030",
-		Version:     "1.0",
-		Description: "CNSA 2.0 compliance target for 2030 - TLS 1.3 required",
+		Name:    "cnsa-2.0-2030",
+		Version: "1.0",
+		// 2030 is the NSA date for networking equipment such as VPNs and
+		// routers to use CNSA 2.0 exclusively. This read "TLS 1.3 required",
+		// which is the federal date in OMB M-26-15. TLS 1.2 is still banned,
+		// because ML-KEM cannot be negotiated below TLS 1.3.
+		Description: "CNSA 2.0 target for 2030 - exclusive use for networking equipment such as VPNs and routers",
 		Rules: PolicyRules{
 			Protocol: ProtocolRules{
 				MinVersion:       "TLS 1.3",
@@ -274,7 +283,7 @@ var DefaultPolicies = map[string]Policy{
 			Cipher: CipherRules{
 				MinKeySize:            256,
 				RequireForwardSecrecy: true,
-				RequiredKeyExchange:   []string{"X25519MLKEM768", "SecP384r1MLKEM1024"},
+				RequiredKeyExchange:   []string{"SecP384r1MLKEM1024"},
 			},
 			Certificate: CertificateRules{
 				MinValidityDays: 30,
@@ -285,7 +294,7 @@ var DefaultPolicies = map[string]Policy{
 				RequireHybridKeyExchange:      true,
 				MinQuantumScore:               70,
 				CNSA2TargetYear:               2030,
-				RequiredKeyExchangeAlgorithms: []string{"ML-KEM-768", "ML-KEM-1024"},
+				RequiredKeyExchangeAlgorithms: []string{"ML-KEM-1024"},
 			},
 		},
 	},
@@ -306,14 +315,14 @@ var DefaultPolicies = map[string]Policy{
 				MinValidityDays:             30,
 				MinRSAKeySize:               4096,
 				MinECCKeySize:               384,
-				RequiredSignatureAlgorithms: []string{"ML-DSA-65", "ML-DSA-87", "SLH-DSA"},
+				RequiredSignatureAlgorithms: []string{"ML-DSA-87"},
 			},
 			Quantum: QuantumRules{
 				RequireHybridKeyExchange:      true,
 				RequirePQCCertificates:        true,
 				MinQuantumScore:               90,
 				CNSA2TargetYear:               2035,
-				RequiredKeyExchangeAlgorithms: []string{"ML-KEM-768", "ML-KEM-1024"},
+				RequiredKeyExchangeAlgorithms: []string{"ML-KEM-1024"},
 			},
 		},
 	},

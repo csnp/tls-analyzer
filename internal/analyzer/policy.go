@@ -1267,17 +1267,50 @@ func (e *PolicyEvaluator) evaluateCipher(result *types.ScanResult, rules *types.
 				}
 			}
 		}
-		if !found {
+		// The remediation named X25519MLKEM768 whatever the rule required, so
+		// the CNSA 2.0 presets advised a group they do not accept.
+		unprobed := unprobedRequiredGroups(result, rules.RequiredKeyExchange)
+		if !found && len(unprobed) > 0 {
+			pr.SkippedRules = append(pr.SkippedRules, types.SkippedPolicyRule{
+				Rule:   "cipher.requiredKeyExchange",
+				Reason: unprobedGroupsReason(unprobed),
+			})
+		} else if !found {
 			pr.Violations = append(pr.Violations, types.PolicyViolation{
 				Rule:        "cipher.requiredKeyExchange",
 				Severity:    types.SeverityCritical,
 				Description: "Required key exchange algorithm not found",
 				Expected:    strings.Join(rules.RequiredKeyExchange, " or "),
 				Actual:      "None of the required algorithms detected",
-				Remediation: "Enable hybrid PQC key exchange (e.g., X25519MLKEM768)",
+				Remediation: "Enable one of: " + strings.Join(rules.RequiredKeyExchange, ", "),
 			})
 		}
 	}
+}
+
+// unprobedRequiredGroups returns the groups this build could not offer that
+// would have satisfied one of the required values.
+//
+// Builds made with Go 1.25 cannot offer SecP384r1MLKEM1024, the one ML-KEM-1024
+// group the scanner knows. Reading its absence as the server refusing it failed
+// every host against the CNSA 2.0 presets, which is a measurement nobody made.
+func unprobedRequiredGroups(result *types.ScanResult, required []string) []string {
+	var names []string
+	for _, ke := range result.UnprobedKeyExchanges {
+		for _, want := range required {
+			if equalFoldAlgorithm(ke.Name, want) || equalFoldAlgorithm(ke.PQCAlgorithm, want) {
+				names = append(names, ke.Name)
+				break
+			}
+		}
+	}
+	return names
+}
+
+func unprobedGroupsReason(names []string) string {
+	return fmt.Sprintf("none of the required algorithms was detected, and this build of the "+
+		"scanner cannot offer %s, so whether the server supports it was not measured. A build "+
+		"made with Go 1.26 or later probes it", strings.Join(names, ", "))
 }
 
 // chainTrustActual states why the chain was not trusted, for the Actual field of
@@ -1477,7 +1510,8 @@ func (e *PolicyEvaluator) evaluateCertificate(result *types.ScanResult, rules *t
 	// Check required signature algorithms.
 	//
 	// Declared, documented, printed by print-policy and named by the built-in
-	// cnsa-2.0-2035 policy, and never read. Requiring ML-DSA-65 of a SHA256-RSA
+	// cnsa-2.0-2035 policy, and never read. Requiring an ML-DSA signature (the
+	// preset now names ML-DSA-87, the CNSA 2.0 parameter set) of a SHA256-RSA
 	// certificate reported COMPLIANT 100/100 and exit 0, on this tool's flagship
 	// post-quantum use case.
 	if len(rules.RequiredSignatureAlgorithms) > 0 {
@@ -1598,9 +1632,9 @@ func (e *PolicyEvaluator) evaluateQuantum(result *types.ScanResult, rules *types
 	// Check required key exchange algorithms.
 	//
 	// Declared, documented, printed by print-policy and named by all three
-	// built-in CNSA 2.0 policies, and never read. Requiring ML-KEM-768 of a host
-	// with no post-quantum key exchange at all reported COMPLIANT 100/100 and
-	// exit 0. In the built-ins the gap was masked by cipher.requiredKeyExchange,
+	// built-in CNSA 2.0 policies, and never read. Requiring ML-KEM (the presets
+	// now name ML-KEM-1024, the CNSA 2.0 parameter set) of a host with no
+	// post-quantum key exchange at all reported COMPLIANT 100/100 and exit 0. In the built-ins the gap was masked by cipher.requiredKeyExchange,
 	// which covers the same ground and does work, so a user who kept only the
 	// quantum block of a printed policy got an unconditional pass.
 	if len(rules.RequiredKeyExchangeAlgorithms) > 0 {
@@ -1613,7 +1647,13 @@ func (e *PolicyEvaluator) evaluateQuantum(result *types.ScanResult, rules *types
 				}
 			}
 		}
-		if !found {
+		unprobed := unprobedRequiredGroups(result, rules.RequiredKeyExchangeAlgorithms)
+		if !found && len(unprobed) > 0 {
+			pr.SkippedRules = append(pr.SkippedRules, types.SkippedPolicyRule{
+				Rule:   "quantum.requiredKeyExchangeAlgorithms",
+				Reason: unprobedGroupsReason(unprobed),
+			})
+		} else if !found {
 			pr.Violations = append(pr.Violations, types.PolicyViolation{
 				Rule:        "quantum.requiredKeyExchangeAlgorithms",
 				Severity:    types.SeverityCritical,

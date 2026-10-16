@@ -5,6 +5,66 @@ All notable changes to QRAMM TLS Analyzer are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+**This changes CNSA 2.0 deadlines and verdicts on purpose.** The timeline and
+the three CNSA 2.0 policies now follow the NSA's own documents. A server that
+offers only ML-KEM-768 groups such as X25519MLKEM768 no longer meets any CNSA
+2.0 milestone or policy.
+
+### CNSA 2.0 timeline
+
+- The milestones follow the NSA table for each kind of equipment. Web
+  browsers, servers and cloud services: support and prefer CNSA 2.0 by 2025, use
+  it exclusively by 2033. Traditional networking equipment such as VPNs and
+  routers: support and prefer by 2026, exclusively by 2030. All national security
+  systems complete by 2035, and new acquisitions are CNSA 2.0 compliant from
+  2027-01-01. The new `--cnsa2-category web|network` flag picks the set; without
+  it both are listed.
+- Removed "Preparation Phase" (no NSA source), "Legacy System Update 2033" and
+  "Full PQC Transition 2035" (which flattened the per-category dates), and "TLS
+  1.3 Required 2030-01-02, TLS 1.3 with PQC required for all systems".
+- That TLS 1.3 date is the federal date from OMB M-26-15, section 4. It is now a
+  separate item under "Federal requirements (separate from CNSA 2.0)" and in a
+  `federal` JSON list. It asks for TLS 1.3 support only, so TLS 1.2 still being
+  enabled no longer counts against it, and it is not part of the CNSA 2.0 score.
+- Year-only NSA dates print as the year. Each milestone names its source.
+- ML-KEM-768 no longer meets a milestone. CNSA 2.0 approves ML-KEM-1024 and
+  ML-DSA-87 only, and SLH-DSA is not part of CNSA. The algorithm findings for
+  ML-KEM-768, ML-DSA-65 and SLH-DSA now read `not-approved` instead of
+  `approved`.
+- A new `not-measured` status covers a build that cannot offer
+  SecP384r1MLKEM1024 (Go 1.25). It earns no credit, and the score is marked "not
+  comparable", so not measuring can never raise the score.
+
+Measured on cloudflare.com, 2026-10-16:
+
+| | before | now, Go 1.26 build | now, Go 1.25 build |
+|---|---|---|---|
+| Timeline score | 84 | 33 | 33, not comparable |
+| New NSS Systems (2027-01-01) | compliant | non-compliant | not-measured |
+| TLS 1.3 date | partial, as CNSA 2.0 | compliant, as federal | compliant, as federal |
+| `cnsa-2.0-2027` | 18 violations | 20 violations | 18 violations, 2 rules not evaluated |
+
+### CNSA 2.0 policies
+
+- `cnsa-2.0-2027`, `cnsa-2.0-2030` and `cnsa-2.0-2035` require ML-KEM-1024
+  (`cipher.requiredKeyExchange: [SecP384r1MLKEM1024]`,
+  `quantum.requiredKeyExchangeAlgorithms: [ML-KEM-1024]`), and `cnsa-2.0-2035`
+  requires `certificate.requiredSignatureAlgorithms: [ML-DSA-87]`. They accepted
+  ML-KEM-768, ML-DSA-65 and SLH-DSA.
+- `cnsa-2.0-2030` was described as "TLS 1.3 required". 2030 is the NSA date for
+  networking equipment to use CNSA 2.0 exclusively, and the description now
+  says so. Its TLS 1.3 only rule stays, because ML-KEM cannot be negotiated
+  below TLS 1.3.
+- When none of the required groups was detected and this build could not offer
+  one of them, the two key exchange rules are recorded as not evaluated rather
+  than as violations, so a Go 1.25 build no longer fails every host for a group
+  it never asked about. The scan result carries the groups it could not probe
+  as `unprobedKeyExchanges`.
+- The `cipher.requiredKeyExchange` remediation names the groups the rule
+  requires. It always suggested X25519MLKEM768.
+
 ## [0.4.1] - 2026-08-05
 
 **A patch, and it is safe to take unattended, with one exception noted below.**

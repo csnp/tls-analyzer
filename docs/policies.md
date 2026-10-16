@@ -20,7 +20,7 @@ Available Security Policies:
     CNSA 2.0 Target: 2027
 
   cnsa-2.0-2030
-    CNSA 2.0 compliance target for 2030 - TLS 1.3 required
+    CNSA 2.0 target for 2030 - exclusive use for networking equipment such as VPNs and routers
     CNSA 2.0 Target: 2030
 
   cnsa-2.0-2035
@@ -41,8 +41,16 @@ Available Security Policies:
 | `modern` | General-purpose secure configuration for web applications |
 | `strict` | High-security environments requiring TLS 1.3 only |
 | `cnsa-2.0-2027` | Government/defense systems needing CNSA 2.0 by 2027 |
-| `cnsa-2.0-2030` | Systems targeting 2030 compliance deadline |
+| `cnsa-2.0-2030` | Networking equipment such as VPNs and routers, which the NSA expects to use CNSA 2.0 exclusively by 2030 |
 | `cnsa-2.0-2035` | Full post-quantum transition planning |
+
+The three CNSA 2.0 policies require ML-KEM-1024 key exchange
+(`SecP384r1MLKEM1024` is the group the scanner probes), and `cnsa-2.0-2035`
+requires an ML-DSA-87 certificate. CNSA 2.0 approves these parameter sets only,
+so ML-KEM-768 groups such as `X25519MLKEM768` do not satisfy them. A scanner
+built with Go 1.25 cannot offer `SecP384r1MLKEM1024`; on such a build the two
+key exchange rules are reported as not evaluated rather than failed, and the
+verdict is marked incomplete.
 
 ## Using Built-in Policies
 
@@ -242,11 +250,11 @@ rules:
     # year means in practice.
     cnsa2TargetYear: 2027
 
-    # Required key exchange algorithms
+    # Required key exchange algorithms. CNSA 2.0 approves ML-KEM-1024 only, so
+    # a policy written against a CNSA 2.0 year does not list ML-KEM-768 or
+    # X25519MLKEM768 here.
     requiredKeyExchangeAlgorithms:
-      - ML-KEM-768
       - ML-KEM-1024
-      - X25519MLKEM768
 ```
 
 Certificate signature requirements live under `rules.certificate`, not here.

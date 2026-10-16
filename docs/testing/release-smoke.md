@@ -129,6 +129,18 @@ measured must not read as a measurement.
       deadline with no scope stated is the defect this closes.
 - [ ] The report keys its own markers: the milestone list carries a glyph legend
       and the grade block explains Q+, Q, Q- and QV.
+- [ ] `--cnsa2-category network` lists the network equipment dates (2026, 2030)
+      with the 2027 and 2035 items, and no web dates; without the flag both
+      categories are listed and the `Category:` line says so. `--cnsa2-category
+      vpn` is refused and names `web` and `network`.
+- [ ] The federal TLS 1.3 date (2030-01-02, OMB M-26-15) appears only under
+      `Federal requirements (separate from CNSA 2.0)`, never among the CNSA 2.0
+      milestones.
+- [ ] On the release build (Go 1.25), the ML-KEM-1024 milestones read
+      `? not measured`, the timeline score says `not comparable`, and
+      `--policy cnsa-2.0-2027` lists `cipher.requiredKeyExchange` and
+      `quantum.requiredKeyExchangeAlgorithms` under Not evaluated rather than as
+      violations.
 
 ## 6b. Published artifact
 

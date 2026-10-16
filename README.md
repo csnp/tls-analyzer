@@ -162,7 +162,7 @@ computer exists, while a signature cannot be forged after the fact.
 | Feature | Description |
 |---------|-------------|
 | **Policy-as-Code** | Built-in and custom YAML policies for automated compliance checking |
-| **CNSA 2.0 Timeline Tracking** | Milestones for 2025, 2027, 2030, 2033, 2035 |
+| **CNSA 2.0 Timeline Tracking** | NSA dates for web servers and for networking equipment, 2025 to 2035, with the federal TLS 1.3 date listed separately |
 | **Multiple Output Formats** | Text, JSON, SARIF, CycloneDX CBOM, HTML |
 | **Batch Scanning** | Scan multiple targets with concurrency control |
 
@@ -213,6 +213,7 @@ auth.yourdomain.com" > targets.txt
 ./tlsanalyzer yourdomain.com --timeout 60                 # Custom timeout
 ./tlsanalyzer yourdomain.com --skip-vulns                 # Skip vulnerability checks
 ./tlsanalyzer yourdomain.com --skip-quantum               # Skip quantum assessment
+./tlsanalyzer vpn.yourdomain.com --cnsa2-category network # CNSA 2.0 dates for VPNs and routers
 ```
 
 ## Example Output
@@ -226,8 +227,8 @@ Sample terminal output:
 
   Target: example.com
   IP: 104.20.23.154
-  Scanned: 2026-07-30 14:11:25 MDT
-  Duration: 143.383583ms
+  Scanned: 2026-10-16 13:12:59 MDT
+  Duration: 133.389459ms
 
 ───────────────────────────────────────────────────────────────
   OVERALL GRADE
@@ -250,10 +251,13 @@ Sample terminal output:
   CNSA 2.0 COMPLIANCE TIMELINE
 ───────────────────────────────────────────────────────────────
 
-    Current Phase:      New NSS Systems
-    Timeline Score:     84/100
-    Days to Deadline:   154
-    Next Action:        Legacy protocol still enabled: TLS 1.2
+    Current Phase:      Network equipment: support and prefer CNSA 2.0
+    Timeline Score:     33/100  not comparable: 3 milestone(s) were not measured
+    Days to Deadline:   76
+    Next Action:        Replace secp521r1 with SecP384r1MLKEM1024 (ML-KEM-1024)
+    Category:           not stated, so the dates for web servers and cloud services
+                        and for networking equipment are both listed. Pass
+                        --cnsa2-category web or --cnsa2-category network to see one
     Scope:              milestone status reports whether this server can negotiate
                         the algorithms a milestone requires. A milestone can be met
                         while the server also still accepts weaker options, so a
@@ -264,17 +268,29 @@ Sample terminal output:
                         exclusivity.
 
     Milestones:
-      legend: ✓ met, ◐ partial, ○ in progress, ✗ not met, — not yet required
-      ○ Preparation Phase (2025-12-31)
-      ✓ New NSS Systems (2027-01-01)
-      ◐ TLS 1.3 Required (2030-01-02)
-         └─ Legacy protocol still enabled: TLS 1.2
-         └─ Legacy protocol still enabled: TLS 1.1
-         └─ Legacy protocol still enabled: TLS 1.0
-      — Legacy System Update (2033-01-01)
-         └─ PQC certificates not yet available
-      — Full PQC Transition (2035-01-01)
-         └─ PQC certificates not yet available
+      legend: ✓ met, ◐ partial, ✗ not met, — not yet required, ? not measured
+      ? Web and cloud: support and prefer CNSA 2.0 (2025)
+         └─ SecP384r1MLKEM1024 was not probed because this build of the scanner cannot offer it, so ML-KEM-1024 support was not measured. A build made with Go 1.26 or later probes it
+         └─ X25519MLKEM768 uses ML-KEM-768, which CNSA 2.0 does not approve: the NSA requires ML-KEM-1024 at every classification level
+      ? Network equipment: support and prefer CNSA 2.0 (2026)
+         └─ same gaps as above
+      ? New NSS Systems (2027-01-01)
+         └─ same gaps as above
+      — Network equipment: CNSA 2.0 only (2030)
+         └─ still accepts TLS 1.2, TLS 1.1, TLS 1.0, which cannot negotiate ML-KEM, so those connections use classical key exchange
+         └─ still accepts key exchange other than ML-KEM-1024: X25519MLKEM768, secp521r1, secp384r1 and 2 more
+         └─ still accepts cipher suites other than AES-256: TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256, TLS_AES_128_GCM_SHA256 and 9 more
+         └─ certificate is signed with ECDSA-SHA256, and CNSA 2.0 requires ML-DSA-87
+      — Web and cloud: CNSA 2.0 only (2033)
+         └─ same gaps as above
+      — All NSS: transition complete (2035)
+         └─ same gaps as above
+      Source: NSA CNSA 2.0, https://media.defense.gov/2025/May/30/2003728741/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS.PDF
+      Source: NSA CNSA 2.0, https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0_FAQ_.PDF
+
+    Federal requirements (separate from CNSA 2.0):
+      ✓ Federal agencies: support TLS 1.3 (2030-01-02)
+      Source: OMB M-26-15 (federal agencies; not part of CNSA 2.0), https://www.whitehouse.gov/wp-content/uploads/2026/06/M-26-15-Execution-of-the-Migration-to-Post-Quantum-Cryptography.pdf
 
 ───────────────────────────────────────────────────────────────
   CERTIFICATE
@@ -283,10 +299,10 @@ Sample terminal output:
     Status:      ✓ Valid
     Subject:     CN=example.com
     Issuer:      CN=Cloudflare TLS Issuing ECC CA 3,O=SSL Corporation,C=US
-    Valid:       2026-07-29 to 2026-10-27
+    Valid:       2026-09-26 to 2026-12-25
     Key:         ECDSA 256-bit
     Signature:   ECDSA-SHA256
-    SANs:        example.com, *.example.com
+    SANs:        "example.com", "*.example.com"
     Name check:  ✓ valid for example.com
     Chain trust: ✓ chains to a root this host trusts
     Quantum:     ✗ Quantum Vulnerable
@@ -297,7 +313,10 @@ carries the CNSA 2.0 algorithm status listing, which repeats one line per
 accepted suite, plus the protocol, cipher suite, quantum risk, vulnerability,
 recommendation and scan coverage sections, and every enumerated key exchange
 group and cipher suite. Generated with `tlsanalyzer example.com --no-color` on
-the 0.4.1 build, and re-checked against it line for line at that release.
+2026-10-16 from this source built with Go 1.25, the toolchain the release
+binaries are built with. That toolchain cannot offer SecP384r1MLKEM1024, which
+is why three milestones read "not measured"; a build made with Go 1.26 or later
+probes the group and reports them as met or not met.
 
 The score breakdown reconciles: the four dimensions total 66 of 100 points, the
 vulnerability findings deduct 45, and the headline is 66 - 45 = 21. Adding
@@ -314,8 +333,11 @@ Other formats: `--format json` for automation, `--format cbom` for [CycloneDX CB
 | `modern` | Modern TLS configuration for 2024+ |
 | `strict` | Strict TLS 1.3-only configuration |
 | `cnsa-2.0-2027` | CNSA 2.0 for new NSS systems (2027 deadline) |
-| `cnsa-2.0-2030` | CNSA 2.0 with TLS 1.3 required |
+| `cnsa-2.0-2030` | CNSA 2.0 exclusive use for networking equipment such as VPNs and routers (2030) |
 | `cnsa-2.0-2035` | CNSA 2.0 full PQC transition |
+
+All three require ML-KEM-1024 key exchange, and `cnsa-2.0-2035` requires an
+ML-DSA-87 certificate. These are the only parameter sets CNSA 2.0 approves.
 
 Custom policies are YAML. `tlsanalyzer print-policy <name>` prints any built-in
 policy in exactly the shape `--policy-file` accepts, which is the recommended
@@ -325,21 +347,39 @@ inherited one. See [docs/policies.md](docs/policies.md) for the full schema.
 
 ## CNSA 2.0 Timeline
 
-The tool tracks compliance against NSA's Commercial National Security Algorithm Suite 2.0 timeline:
+The tool tracks compliance against the NSA's Commercial National Security
+Algorithm Suite 2.0 timetable. The NSA gives different dates for different kinds
+of equipment, so the timeline lists the dates for what the target is. Pass
+`--cnsa2-category web` or `--cnsa2-category network`; without it, both are listed.
 
-| Milestone | Deadline | Requirements |
-|-----------|----------|--------------|
-| **Preparation Phase** | Dec 2025 | Begin PQC integration planning, inventory cryptographic assets |
-| **New NSS Systems** | Jan 2027 | ML-KEM for key exchange, ML-DSA/SLH-DSA for signatures, AES-256, SHA-384+ |
-| **TLS 1.3 Required** | Jan 2030 | TLS 1.3 mandatory, hybrid PQC required, RSA/ECDH no longer acceptable |
-| **Legacy System Update** | Jan 2033 | Complete migration of all existing systems, PQC certificates deployed |
-| **Full PQC Transition** | Jan 2035 | Pure PQC (no hybrid required), classical algorithms fully retired |
+| Milestone | Category | Deadline | Requirements |
+|-----------|----------|----------|--------------|
+| **Web and cloud: support and prefer CNSA 2.0** | web | 2025 | ML-KEM-1024 key exchange and AES-256 offered |
+| **Network equipment: support and prefer CNSA 2.0** | network | 2026 | ML-KEM-1024 key exchange and AES-256 offered |
+| **New NSS Systems** | both | 2027-01-01 | New acquisitions use ML-KEM-1024, ML-DSA-87, AES-256 and SHA-384 or SHA-512 |
+| **Network equipment: CNSA 2.0 only** | network | 2030 | Nothing but CNSA 2.0 algorithms accepted |
+| **Web and cloud: CNSA 2.0 only** | web | 2033 | Nothing but CNSA 2.0 algorithms accepted |
+| **All NSS: transition complete** | both | 2035 | Nothing but CNSA 2.0 algorithms accepted |
+
+The NSA states most of these dates as a year only, and the report prints them
+that way. Sources: the NSA
+[CNSA 2.0 advisory](https://media.defense.gov/2025/May/30/2003728741/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS.PDF)
+for the per-category dates, and the NSA
+[CNSA 2.0 FAQ](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0_FAQ_.PDF)
+for the 2027 date.
+
+The report also lists one federal date under its own heading, because it is not
+part of CNSA 2.0: [OMB M-26-15](https://www.whitehouse.gov/wp-content/uploads/2026/06/M-26-15-Execution-of-the-Migration-to-Post-Quantum-Cryptography.pdf)
+requires federal agencies to support TLS 1.3 by 2030-01-02. It asks for support,
+so TLS 1.2 still being enabled does not count against it, and it does not apply
+to national security systems.
 
 ### Algorithm Classification
 
 | Status | Description | Examples |
 |--------|-------------|----------|
-| **Approved** | CNSA 2.0 approved | ML-KEM-768, ML-KEM-1024, ML-DSA-65, ML-DSA-87, SLH-DSA, AES-256, SHA-384, SHA-512 |
+| **Approved** | CNSA 2.0 approved | ML-KEM-1024 (including SecP384r1MLKEM1024), ML-DSA-87, AES-256, SHA-384, SHA-512 |
+| **Not approved** | Quantum-resistant, but not a CNSA 2.0 parameter set | ML-KEM-768 (including X25519MLKEM768), ML-DSA-44, ML-DSA-65, SLH-DSA |
 | **Transitional** | Allowed until deadline | RSA-3072, RSA-4096, ECDSA-P384, ECDH-P384, X25519 (hybrid only), SHA-256 |
 | **Deprecated** | Phase out immediately | RSA-2048, ECDSA-P256, ECDH-P256 |
 | **Prohibited** | Never use | 3DES, RC4, SHA-1, MD5 |
@@ -421,6 +461,9 @@ FLAGS:
       --skip-vulns         Skip vulnerability checks
       --skip-quantum       Skip quantum risk assessment
       --skip-cnsa2         Skip CNSA 2.0 compliance analysis
+      --cnsa2-category string
+                           What the target is, for the CNSA 2.0 dates: web or
+                           network. Unset lists both
       --policy string      Apply a security policy
       --policy-file string Path to custom policy YAML file
       --targets string     File containing list of targets
@@ -500,7 +543,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and guidelines.
 
 ## References
 
-- [NSA CNSA 2.0 Guidance](https://media.defense.gov/2022/Sep/07/2003071834/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS_.PDF) - Commercial National Security Algorithm Suite 2.0
+- [NSA CNSA 2.0 Guidance](https://media.defense.gov/2025/May/30/2003728741/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS.PDF) - Commercial National Security Algorithm Suite 2.0
+- [NSA CNSA 2.0 FAQ](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0_FAQ_.PDF) - CNSA 2.0 parameter sets and the 2027 acquisition date
+- [OMB M-26-15](https://www.whitehouse.gov/wp-content/uploads/2026/06/M-26-15-Execution-of-the-Migration-to-Post-Quantum-Cryptography.pdf) - Federal TLS 1.3 date, not part of CNSA 2.0
 - [NIST Post-Quantum Cryptography](https://csrc.nist.gov/projects/post-quantum-cryptography) - PQC Standardization
 - [FIPS 203: ML-KEM](https://csrc.nist.gov/pubs/fips/203/final) - Module-Lattice Key Encapsulation
 - [FIPS 204: ML-DSA](https://csrc.nist.gov/pubs/fips/204/final) - Module-Lattice Digital Signatures

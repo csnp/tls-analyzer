@@ -26,8 +26,20 @@ type CNSA2Timeline struct {
 	// measure different things.
 	Scope string `json:"scope"`
 
+	// TargetCategory is the NSA product category the milestones were chosen
+	// for: "web" (web browsers, servers and cloud services), "network"
+	// (traditional networking equipment such as VPNs and routers), or "unknown"
+	// when it was not stated, in which case the dates for both are listed.
+	TargetCategory string `json:"targetCategory"`
+
 	// Milestone compliance status
 	Milestones []CNSA2Milestone `json:"milestones"`
+
+	// Federal lists dated requirements from federal civilian guidance that are
+	// not part of CNSA 2.0, such as the TLS 1.3 date in OMB M-26-15. They are
+	// kept out of Milestones and out of the timeline score so that a federal
+	// date is never read as an NSA one.
+	Federal []CNSA2Milestone `json:"federal"`
 
 	// Overall timeline score (0-100)
 	TimelineScore int `json:"timelineScore"`
@@ -45,15 +57,30 @@ type CNSA2Timeline struct {
 	Findings []CNSA2Finding `json:"findings"`
 }
 
-// CNSA2Milestone represents a specific CNSA 2.0 deadline.
+// CNSA2Milestone represents one dated requirement and the document it comes from.
 type CNSA2Milestone struct {
-	Name        string    `json:"name"`
-	Deadline    time.Time `json:"deadline"`
-	Description string    `json:"description"`
-	Status      string    `json:"status"` // compliant, non-compliant, partial, not-applicable
-	Required    []string  `json:"required"`
-	Current     []string  `json:"current"`
-	Gap         []string  `json:"gap,omitempty"`
+	Name string `json:"name"`
+
+	// Authority names who set the requirement, for example "NSA CNSA 2.0".
+	Authority string `json:"authority"`
+
+	// Reference is the URL of the document that states the date.
+	Reference string `json:"reference"`
+
+	// DeadlineStated is the date as the source states it. The NSA table gives
+	// most dates as a year only ("by 2033"), and printing Deadline for those
+	// would show a day the source never named.
+	DeadlineStated string `json:"deadlineStated"`
+
+	// Deadline is the instant the status is computed against. A year-only date
+	// is held as the last second of that year.
+	Deadline time.Time `json:"deadline"`
+
+	Description string   `json:"description"`
+	Status      string   `json:"status"` // compliant, partial, non-compliant, not-applicable, not-measured
+	Required    []string `json:"required"`
+	Current     []string `json:"current"`
+	Gap         []string `json:"gap,omitempty"`
 }
 
 // CNSA2Finding represents a specific CNSA 2.0 compliance finding.

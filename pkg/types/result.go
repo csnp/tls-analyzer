@@ -40,6 +40,13 @@ type ScanResult struct {
 	// result is never mistaken for a negative one.
 	ScanWarnings []string `json:"scanWarnings,omitempty"`
 
+	// UnprobedKeyExchanges lists the key exchange groups this build could not
+	// offer, so their absence from KeyExchanges is not a measurement. Builds
+	// made with Go 1.25 cannot offer SecP384r1MLKEM1024, the one ML-KEM-1024
+	// group the scanner knows, and a CNSA 2.0 check that read its absence as
+	// the server refusing it would fail every host.
+	UnprobedKeyExchanges []KeyExchange `json:"unprobedKeyExchanges,omitempty"`
+
 	// Metadata
 	ScannerVersion string `json:"scannerVersion"`
 	ScanProfile    string `json:"scanProfile,omitempty"` // e.g., "default", "quantum-ready", "compliance"

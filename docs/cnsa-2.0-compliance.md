@@ -8,13 +8,33 @@ CNSA 2.0 is the NSA's guidance for transitioning to quantum-resistant cryptograp
 
 ## Timeline Overview
 
-| Milestone | Deadline | Key Requirements |
-|-----------|----------|------------------|
-| **Preparation Phase** | December 2025 | Inventory cryptographic assets, begin PQC integration planning |
-| **New NSS Systems** | January 2027 | ML-KEM for key exchange, ML-DSA/SLH-DSA for signatures |
-| **TLS 1.3 Required** | January 2030 | TLS 1.3 mandatory, hybrid PQC required |
-| **Legacy System Update** | January 2033 | Complete migration of existing systems |
-| **Full PQC Transition** | January 2035 | Pure PQC (no hybrid), classical algorithms retired |
+The NSA gives different dates for different kinds of equipment. Two of its
+categories fit a TLS endpoint: web browsers, servers and cloud services, and
+traditional networking equipment such as VPNs and routers. Tell the tool which
+one your target is with `--cnsa2-category web` or `--cnsa2-category network`. If
+you leave it out, the report lists the dates for both.
+
+| Milestone | Category | Deadline | What it asks |
+|-----------|----------|----------|--------------|
+| **Web and cloud: support and prefer CNSA 2.0** | web | 2025 | Offer and prefer ML-KEM-1024 key exchange and AES-256 |
+| **Network equipment: support and prefer CNSA 2.0** | network | 2026 | Offer and prefer ML-KEM-1024 key exchange and AES-256 |
+| **New NSS Systems** | both | 2027-01-01 | New acquisitions are CNSA 2.0 compliant |
+| **Network equipment: CNSA 2.0 only** | network | 2030 | Accept nothing but CNSA 2.0 algorithms |
+| **Web and cloud: CNSA 2.0 only** | web | 2033 | Accept nothing but CNSA 2.0 algorithms |
+| **All NSS: transition complete** | both | 2035 | The move to quantum-resistant algorithms is finished |
+
+The NSA states most of these dates as a year. The report prints the year, and
+counts the days left to the end of that year. A scan can see which algorithms a
+server offers but not which it prefers, so the "support and prefer" milestones
+check support.
+
+### The federal TLS 1.3 date
+
+OMB M-26-15 asks federal agencies to support TLS 1.3 no later than January 2,
+2030. It is a federal civilian requirement, not part of CNSA 2.0, and it does not
+apply to national security systems. It asks for TLS 1.3 support, so a server that
+also still allows TLS 1.2 meets it. The report lists it under its own heading and
+leaves it out of the CNSA 2.0 timeline score.
 
 ## Algorithm Requirements
 
@@ -22,10 +42,10 @@ CNSA 2.0 is the NSA's guidance for transitioning to quantum-resistant cryptograp
 
 | Algorithm | Status | Notes |
 |-----------|--------|-------|
-| ML-KEM-768 | **Approved** | Minimum for new systems by 2027 |
-| ML-KEM-1024 | **Approved** | Higher security level |
-| X25519MLKEM768 | **Approved** | Hybrid for TLS 1.3 |
-| SecP384r1MLKEM1024 | **Approved** | Hybrid for TLS 1.3 |
+| ML-KEM-1024 | **Approved** | The CNSA 2.0 parameter set for every classification level |
+| SecP384r1MLKEM1024 | **Approved** | Hybrid of P-384 and ML-KEM-1024 for TLS 1.3 |
+| ML-KEM-768 | Not approved | Quantum-resistant, but not a CNSA 2.0 parameter set |
+| X25519MLKEM768 | Not approved | Hybrid with ML-KEM-768, so not CNSA 2.0 |
 | ECDH-P384 | Transitional | Phase out by 2030 |
 | ECDH-P256 | Deprecated | Phase out immediately |
 | RSA-3072+ | Transitional | Phase out by 2030 |
@@ -34,10 +54,9 @@ CNSA 2.0 is the NSA's guidance for transitioning to quantum-resistant cryptograp
 
 | Algorithm | Status | Notes |
 |-----------|--------|-------|
-| ML-DSA-65 | **Approved** | Module-Lattice Digital Signature |
-| ML-DSA-87 | **Approved** | Higher security level |
-| SLH-DSA-SHA2-128s | **Approved** | Stateless Hash-Based |
-| SLH-DSA-SHAKE-128s | **Approved** | Stateless Hash-Based |
+| ML-DSA-87 | **Approved** | The CNSA 2.0 parameter set for every classification level |
+| ML-DSA-65 | Not approved | Not a CNSA 2.0 parameter set |
+| SLH-DSA (every parameter set) | Not approved | The NSA states SLH-DSA is not part of CNSA |
 | ECDSA-P384 | Transitional | Phase out by 2030 |
 | RSA-3072+ | Transitional | Phase out by 2030 |
 
@@ -66,7 +85,7 @@ tlsanalyzer example.com --policy cnsa-2.0-2027
 ```
 
 This checks:
-- ML-KEM hybrid key exchange is available
+- ML-KEM-1024 key exchange (the SecP384r1MLKEM1024 group) is available
 - AES-256 cipher suites are negotiated
 - SHA-384+ hash functions are used
 - TLS 1.2+ is supported
@@ -77,9 +96,10 @@ This checks:
 tlsanalyzer example.com --policy cnsa-2.0-2030
 ```
 
-This checks:
-- TLS 1.3 is required
-- Hybrid PQC key exchange is mandatory
+2030 is the year the NSA expects networking equipment such as VPNs and routers
+to use CNSA 2.0 exclusively. This checks:
+- TLS 1.3 only, because ML-KEM cannot be negotiated on TLS 1.2 or earlier
+- ML-KEM-1024 key exchange is required
 - RSA/ECDH without PQC is rejected
 - All deprecated algorithms are banned
 
@@ -90,9 +110,14 @@ tlsanalyzer example.com --policy cnsa-2.0-2035
 ```
 
 This checks:
-- Pure PQC key exchange (no hybrid required)
-- ML-DSA certificates are used
-- All classical algorithms are retired
+- ML-KEM-1024 key exchange is required (a hybrid group such as SecP384r1MLKEM1024 counts)
+- An ML-DSA-87 certificate is required
+- Classical-only key exchange and classical certificates fail the policy
+
+All three policies require ML-KEM-1024. A scanner built with Go 1.25 cannot
+offer SecP384r1MLKEM1024, so on that build the key exchange rules are reported
+as not evaluated rather than failed, and the verdict is marked incomplete. A
+build made with Go 1.26 or later probes the group.
 
 ## Understanding the Output
 
@@ -118,8 +143,15 @@ hyphenated, and a consumer filtering on them must match these exact strings.
 - `compliant` - all requirements met
 - `partial` - some requirements met
 - `non-compliant` - requirements not met
-- `in-progress` - the deadline is ahead and the requirements are partly met
-- `not-applicable` - the deadline is not yet relevant to this system
+- `not-applicable` - an exclusive-use deadline is still ahead; its gaps are
+  listed so the remaining work is visible
+- `not-measured` - the scan could not observe what the milestone needs, for
+  example a build that cannot offer SecP384r1MLKEM1024. It earns no credit in
+  the timeline score, and the score is marked "not comparable"
+
+The federal TLS 1.3 item is in a separate `federal` list in the JSON, and
+`targetCategory` says whether the milestones are for `web`, `network` or
+`unknown` (both listed).
 
 ## Migration Strategy
 
@@ -189,7 +221,9 @@ jobs:
 
 ## References
 
-- [NSA CNSA 2.0 Guidance](https://media.defense.gov/2022/Sep/07/2003071834/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS_.PDF)
+- [NSA CNSA 2.0 advisory](https://media.defense.gov/2025/May/30/2003728741/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS.PDF)
+- [NSA CNSA 2.0 FAQ](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0_FAQ_.PDF)
+- [OMB M-26-15](https://www.whitehouse.gov/wp-content/uploads/2026/06/M-26-15-Execution-of-the-Migration-to-Post-Quantum-Cryptography.pdf), the federal TLS 1.3 date (not part of CNSA 2.0)
 - [NIST Post-Quantum Cryptography](https://csrc.nist.gov/projects/post-quantum-cryptography)
 - [FIPS 203: ML-KEM](https://csrc.nist.gov/pubs/fips/203/final)
 - [FIPS 204: ML-DSA](https://csrc.nist.gov/pubs/fips/204/final)

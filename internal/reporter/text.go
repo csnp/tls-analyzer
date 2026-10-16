@@ -169,13 +169,92 @@ func wrapText(text string, width int) []string {
 // milestoneLegend keys the milestone status glyphs, which appeared with no
 // explanation anywhere in the output or in --help.
 func (r *TextReporter) milestoneLegend() string {
-	return fmt.Sprintf("%s met, %s partial, %s in progress, %s not met, %s not yet required",
+	return fmt.Sprintf("%s met, %s partial, %s not met, %s not yet required, %s not measured",
 		r.color(colorGreen, "✓"),
 		r.color(colorYellow, "◐"),
-		r.color(colorBlue, "○"),
 		r.color(colorRed, "✗"),
 		r.color(colorDim, "—"),
+		r.color(colorBlue, "?"),
 	)
+}
+
+// cnsa2CategoryNote states which NSA product category the milestone dates are
+// for. The NSA gives web servers and networking equipment different dates, so a
+// reader needs to know which set is shown.
+func cnsa2CategoryNote(category string) string {
+	switch category {
+	case "web":
+		return "web servers and cloud services (set with --cnsa2-category)"
+	case "network":
+		return "networking equipment such as VPNs and routers (set with --cnsa2-category)"
+	}
+	return "not stated, so the dates for web servers and cloud services and for " +
+		"networking equipment are both listed. Pass --cnsa2-category web or " +
+		"--cnsa2-category network to see one"
+}
+
+// printMilestones renders milestone lines with their gaps, then the documents
+// the dates come from.
+func (r *TextReporter) printMilestones(w io.Writer, milestones []types.CNSA2Milestone) {
+	var sources []string
+	seen := make(map[string]bool)
+	previousGaps := ""
+
+	for _, m := range milestones {
+		statusIcon := r.color(colorGreen, "✓")
+		statusColor := colorGreen
+		switch m.Status {
+		case "compliant":
+			statusIcon = r.color(colorGreen, "✓")
+			statusColor = colorGreen
+		case "partial":
+			statusIcon = r.color(colorYellow, "◐")
+			statusColor = colorYellow
+		case "non-compliant":
+			statusIcon = r.color(colorRed, "✗")
+			statusColor = colorRed
+		case "not-applicable":
+			statusIcon = r.color(colorDim, "—")
+			statusColor = colorDim
+		case "not-measured":
+			statusIcon = r.color(colorBlue, "?")
+			statusColor = colorBlue
+		}
+
+		// The NSA states most dates as a year only. Printing the instant
+		// they are evaluated against would show a day it never named.
+		deadline := m.DeadlineStated
+		if deadline == "" {
+			deadline = m.Deadline.Format("2006-01-02")
+		}
+
+		fmt.Fprintf(w, "      %s %s (%s)\n",
+			statusIcon,
+			r.color(statusColor, m.Name),
+			deadline)
+
+		// The exclusive-use milestones share their requirements, so with both
+		// categories listed the same gaps would print three times running.
+		gaps := strings.Join(m.Gap, "\n")
+		if len(m.Gap) > 0 && gaps == previousGaps {
+			fmt.Fprintf(w, "         %s %s\n", r.color(colorRed, "└─"), "same gaps as above")
+		} else {
+			for _, gap := range m.Gap {
+				fmt.Fprintf(w, "         %s %s\n", r.color(colorRed, "└─"), gap)
+			}
+		}
+		previousGaps = gaps
+
+		source := m.Authority + ", " + m.Reference
+		if m.Reference != "" && !seen[source] {
+			seen[source] = true
+			sources = append(sources, source)
+		}
+	}
+
+	for _, source := range sources {
+		fmt.Fprintf(w, "      %s %s\n", r.color(colorDim, "Source:"), source)
+	}
 }
 
 // printScanWarnings renders the limits on what this scan could observe.
@@ -724,9 +803,23 @@ func (r *TextReporter) printCNSA2Timeline(w io.Writer, timeline *types.CNSA2Time
 
 	// Current phase and score
 	fmt.Fprintf(w, "    Current Phase:      %s\n", r.color(colorCyan, timeline.CurrentPhase))
-	fmt.Fprintf(w, "    Timeline Score:     %d/100\n", timeline.TimelineScore)
+	// A milestone that was not measured earns no credit, so the score is a
+	// floor rather than a measurement, and is marked like a partial policy.
+	notMeasured := 0
+	for _, m := range timeline.Milestones {
+		if m.Status == "not-measured" {
+			notMeasured++
+		}
+	}
+	basis := ""
+	if notMeasured > 0 {
+		basis = r.color(colorYellow, fmt.Sprintf(
+			"  not comparable: %d milestone(s) were not measured", notMeasured))
+	}
+	fmt.Fprintf(w, "    Timeline Score:     %d/100%s\n", timeline.TimelineScore, basis)
 	fmt.Fprintf(w, "    Days to Deadline:   %d\n", timeline.DaysToNextDeadline)
 	fmt.Fprintf(w, "    Next Action:        %s\n", timeline.NextAction)
+	r.printScope(w, "Category:", cnsa2CategoryNote(timeline.TargetCategory), 24)
 	if timeline.Scope != "" {
 		r.printScope(w, "Scope:", timeline.Scope, 24)
 	}
@@ -736,39 +829,16 @@ func (r *TextReporter) printCNSA2Timeline(w io.Writer, timeline *types.CNSA2Time
 	// --help, so a reader could not tell what they meant.
 	fmt.Fprintf(w, "    %s\n", r.color(colorBold, "Milestones:"))
 	fmt.Fprintf(w, "      %s\n", r.color(colorDim, "legend: "+r.milestoneLegend()))
-	for _, m := range timeline.Milestones {
-		statusIcon := r.color(colorGreen, "✓")
-		statusColor := colorGreen
-		switch m.Status {
-		case "compliant":
-			statusIcon = r.color(colorGreen, "✓")
-			statusColor = colorGreen
-		case "partial":
-			statusIcon = r.color(colorYellow, "◐")
-			statusColor = colorYellow
-		case "in-progress":
-			statusIcon = r.color(colorBlue, "○")
-			statusColor = colorBlue
-		case "non-compliant":
-			statusIcon = r.color(colorRed, "✗")
-			statusColor = colorRed
-		case "not-applicable":
-			statusIcon = r.color(colorDim, "—")
-			statusColor = colorDim
-		}
-
-		fmt.Fprintf(w, "      %s %s (%s)\n",
-			statusIcon,
-			r.color(statusColor, m.Name),
-			m.Deadline.Format("2006-01-02"))
-
-		if len(m.Gap) > 0 {
-			for _, gap := range m.Gap {
-				fmt.Fprintf(w, "         %s %s\n", r.color(colorRed, "└─"), gap)
-			}
-		}
-	}
+	r.printMilestones(w, timeline.Milestones)
 	fmt.Fprintln(w)
+
+	// Federal dates are listed under their own heading. The federal TLS 1.3
+	// date was printed as a CNSA 2.0 milestone, which it is not.
+	if len(timeline.Federal) > 0 {
+		fmt.Fprintf(w, "    %s\n", r.color(colorBold, "Federal requirements (separate from CNSA 2.0):"))
+		r.printMilestones(w, timeline.Federal)
+		fmt.Fprintln(w)
+	}
 
 	// Key findings
 	if len(timeline.Findings) > 0 {
@@ -778,7 +848,7 @@ func (r *TextReporter) printCNSA2Timeline(w io.Writer, timeline *types.CNSA2Time
 			switch f.Status {
 			case "approved":
 				statusColor = colorGreen
-			case "transitional":
+			case "transitional", "not-approved":
 				statusColor = colorYellow
 			case "deprecated":
 				statusColor = colorRed
@@ -791,6 +861,12 @@ func (r *TextReporter) printCNSA2Timeline(w io.Writer, timeline *types.CNSA2Time
 				f.Category,
 				f.Algorithm)
 
+			// A not-approved algorithm is quantum-resistant at the wrong
+			// parameter set. The CNSA 2.0 one is offered alongside it, so
+			// "Replace with" would advise removing working protection.
+			if f.Replacement != "" && f.Status == "not-approved" {
+				fmt.Fprintf(w, "               CNSA 2.0 uses: %s\n", f.Replacement)
+			}
 			if f.Replacement != "" && (f.Status == "deprecated" || f.Status == "prohibited") {
 				fmt.Fprintf(w, "               Replace with: %s\n", f.Replacement)
 			}
