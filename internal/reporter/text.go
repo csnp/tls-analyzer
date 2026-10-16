@@ -119,8 +119,17 @@ func (r *TextReporter) printScanError(w io.Writer, message string) {
 	// targets, which puts a full report above it to overprint. It is safe here
 	// because Report scrubbed the whole result on the way in, not because of
 	// anything this function does.
-	for _, line := range wrapText(message, 59) {
+	//
+	// The reason is wrapped to the report's width and the command that checks it
+	// is not: a command broken across two lines does not run when pasted, since
+	// the first line runs on its own without the "</dev/null" that ends it.
+	reason, command, hasCommand := strings.Cut(message, types.ScanErrorVerifyLead)
+	for _, line := range wrapText(reason, 59) {
 		fmt.Fprintf(w, "    %s\n", line)
+	}
+	if hasCommand {
+		fmt.Fprintf(w, "\n    %s\n", strings.TrimSpace(types.ScanErrorVerifyLead))
+		fmt.Fprintf(w, "      %s\n", command)
 	}
 	fmt.Fprintf(w, "\n    %s\n\n", r.color(colorDim,
 		"No grade is reported for this target, because nothing was measured."))

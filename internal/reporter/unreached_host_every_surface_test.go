@@ -35,6 +35,32 @@ func unreachedResult() *types.ScanResult {
 	}
 }
 
+// handshakeFailedReason is the part of handshakeFailedResult's error every
+// surface has to show.
+const handshakeFailedReason = "connected to legacy.example:443, but the TLS handshake failed"
+
+// handshakeFailedVerify is the command that error ends with.
+const handshakeFailedVerify = "openssl s_client -connect legacy.example:443 " +
+	"-servername legacy.example </dev/null"
+
+// handshakeFailedResult is a target that was reached and refused every
+// handshake this scanner offered. That is a different fact from a host that
+// could not be reached, and the report has to say which, but nothing was
+// measured either way, so it is still not graded on any surface.
+func handshakeFailedResult() *types.ScanResult {
+	return &types.ScanResult{
+		Target: "legacy.example:443",
+		Host:   "legacy.example",
+		Port:   443,
+		Error: handshakeFailedReason + `: the server refused it with the alert "handshake ` +
+			`failure". The server may accept only algorithms this scanner cannot offer. When ` +
+			`offered one cipher suite at a time, the server accepted ` +
+			`TLS_RSA_WITH_3DES_EDE_CBC_SHA. ` + types.ScanErrorVerifyLead + handshakeFailedVerify,
+		Timestamp:      time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC),
+		ScannerVersion: "0.4.1",
+	}
+}
+
 func scannedResult() *types.ScanResult {
 	return &types.ScanResult{
 		Target:         "example.com",
@@ -57,8 +83,9 @@ func scannedResult() *types.ScanResult {
 
 // surfaceCheck states what a format must do with each of the two shapes.
 type surfaceCheck struct {
-	// unreached fails if the rendered output describes the host as measured.
-	unreached func(t *testing.T, out string)
+	// unreached fails if the rendered output describes the host as measured, or
+	// does not carry reason, the part of the scan error that says why.
+	unreached func(t *testing.T, out, reason string)
 	// scanned is the acceptance control. Without it every check below is
 	// satisfied by a renderer that emits nothing at all, for every input.
 	scanned func(t *testing.T, out string)
@@ -107,14 +134,16 @@ func sarifExecutionSuccessful(t *testing.T, run map[string]any) bool {
 
 var surfaceChecks = map[string]surfaceCheck{
 	string(FormatText): {
-		unreached: func(t *testing.T, out string) {
+		unreached: func(t *testing.T, out, reason string) {
 			if !strings.Contains(out, "NOT SCANNED") {
 				t.Error("no NOT SCANNED block")
 			}
 			if strings.Contains(out, "OVERALL GRADE") {
 				t.Error("a target that was never reached was given a graded report")
 			}
-			if !strings.Contains(out, "no such host") {
+			// The reason is wrapped to the report's width, so compare it with the
+			// line breaks taken out.
+			if !strings.Contains(strings.Join(strings.Fields(out), " "), reason) {
 				t.Error("the report does not say why the target produced nothing")
 			}
 		},
@@ -128,10 +157,13 @@ var surfaceChecks = map[string]surfaceCheck{
 	string(FormatJSON): {
 		// JSON has carried the reason all along, in a named field, which is why
 		// the batch path could be fixed by reading it. Pinned so it stays that way.
-		unreached: func(t *testing.T, out string) {
+		unreached: func(t *testing.T, out, reason string) {
 			doc := decodeJSON(t, out)
-			if msg, _ := doc["error"].(string); !strings.Contains(msg, "no such host") {
+			if msg, _ := doc["error"].(string); !strings.Contains(msg, reason) {
 				t.Errorf("JSON does not carry the scan error: %v", doc["error"])
+			}
+			if grade, _ := doc["grade"].(map[string]any); grade != nil && grade["letter"] != "" {
+				t.Errorf("JSON grades a target that was never measured: %v", grade)
 			}
 		},
 		scanned: func(t *testing.T, out string) {
@@ -147,7 +179,7 @@ var surfaceChecks = map[string]surfaceCheck{
 	},
 
 	string(FormatSARIF): {
-		unreached: func(t *testing.T, out string) {
+		unreached: func(t *testing.T, out, reason string) {
 			run := sarifRunOf(t, out)
 			if sarifExecutionSuccessful(t, run) {
 				t.Error("SARIF reports a successful invocation for a host that was never " +
@@ -164,6 +196,10 @@ var surfaceChecks = map[string]surfaceCheck{
 			if len(notifications) == 0 {
 				t.Error("SARIF says the run failed and nowhere says why")
 			}
+			said, _ := json.Marshal(notifications)
+			if !strings.Contains(string(said), reason) {
+				t.Errorf("SARIF says the run failed without the reason %q: %s", reason, said)
+			}
 		},
 		scanned: func(t *testing.T, out string) {
 			run := sarifRunOf(t, out)
@@ -177,7 +213,7 @@ var surfaceChecks = map[string]surfaceCheck{
 	},
 
 	string(FormatCBOM): {
-		unreached: func(t *testing.T, out string) {
+		unreached: func(t *testing.T, out, reason string) {
 			doc := decodeJSON(t, out)
 			if components, _ := doc["components"].([]any); len(components) != 0 {
 				t.Errorf("CBOM inventories %d components for a host nothing connected to",
@@ -188,22 +224,22 @@ var surfaceChecks = map[string]surfaceCheck{
 			}
 			meta, _ := doc["metadata"].(map[string]any)
 			props, _ := meta["properties"].([]any)
-			var reached, reason string
+			var reached, scanError string
 			for _, p := range props {
 				kv, _ := p.(map[string]any)
 				switch kv["name"] {
 				case "qramm:targetReached":
 					reached, _ = kv["value"].(string)
 				case "qramm:scanError":
-					reason, _ = kv["value"].(string)
+					scanError, _ = kv["value"].(string)
 				}
 			}
 			if reached != "false" {
 				t.Errorf("CBOM does not record that the target was never reached, so an "+
 					"empty inventory reads as a host that uses no cryptography: %v", props)
 			}
-			if !strings.Contains(reason, "no such host") {
-				t.Errorf("CBOM does not record why nothing was inventoried: %q", reason)
+			if !strings.Contains(scanError, reason) {
+				t.Errorf("CBOM does not record why nothing was inventoried: %q", scanError)
 			}
 		},
 		scanned: func(t *testing.T, out string) {
@@ -219,11 +255,11 @@ var surfaceChecks = map[string]surfaceCheck{
 	},
 
 	string(FormatHTML): {
-		unreached: func(t *testing.T, out string) {
+		unreached: func(t *testing.T, out, reason string) {
 			if !strings.Contains(out, "Not scanned") {
 				t.Error("the page does not say the target was not scanned")
 			}
-			if !strings.Contains(out, "no such host") {
+			if !strings.Contains(out, reason) {
 				t.Error("the page does not say why")
 			}
 			// The four things the page rendered for an unreached host before.
@@ -267,7 +303,20 @@ func TestNoSurfaceDescribesAHostItNeverReachedAsMeasured(t *testing.T) {
 			if buf.Len() == 0 {
 				t.Fatal("the renderer produced no output, so this case measured nothing")
 			}
-			check.unreached(t, buf.String())
+			check.unreached(t, buf.String(), "no such host")
+		})
+
+		// Reached, and refused the handshake: a different reason from a host
+		// that could not be reached, and still nothing measured.
+		t.Run(format+"/handshake-failed", func(t *testing.T) {
+			var buf bytes.Buffer
+			if err := New(Format(format)).Report(&buf, handshakeFailedResult()); err != nil {
+				t.Fatalf("report failed: %v", err)
+			}
+			if buf.Len() == 0 {
+				t.Fatal("the renderer produced no output, so this case measured nothing")
+			}
+			check.unreached(t, buf.String(), handshakeFailedReason)
 		})
 
 		t.Run(format+"/scanned", func(t *testing.T) {
@@ -281,6 +330,24 @@ func TestNoSurfaceDescribesAHostItNeverReachedAsMeasured(t *testing.T) {
 			check.scanned(t, buf.String())
 		})
 	}
+}
+
+// TestTheTextReportPrintsTheVerifyCommandWhole guards the command a scan error
+// ends with. The text report wraps the reason to its width, and a command
+// wrapped across two lines does not run when pasted: the first line runs on its
+// own, without the "</dev/null" that ends it, and waits on the terminal.
+func TestTheTextReportPrintsTheVerifyCommandWhole(t *testing.T) {
+	var buf bytes.Buffer
+	if err := New(FormatText).Report(&buf, handshakeFailedResult()); err != nil {
+		t.Fatalf("report failed: %v", err)
+	}
+
+	for _, line := range strings.Split(buf.String(), "\n") {
+		if strings.TrimSpace(line) == handshakeFailedVerify {
+			return
+		}
+	}
+	t.Errorf("no line of the report is the whole command %q:\n%s", handshakeFailedVerify, buf.String())
 }
 
 // TestTheUnreachedClassifierDecidesOnTheRawResult pins the shared predicate

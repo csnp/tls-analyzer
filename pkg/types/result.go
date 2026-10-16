@@ -46,6 +46,12 @@ type ScanResult struct {
 	Error          string `json:"error,omitempty"`
 }
 
+// ScanErrorVerifyLead introduces the command at the end of a scan error that
+// lets the reader check the failure for themselves. A renderer that wraps text
+// splits the message here and prints the command on a line of its own, because
+// a command broken across lines no longer runs when it is pasted.
+const ScanErrorVerifyLead = "To check this yourself, run: "
+
 // Duration wraps time.Duration for JSON marshaling.
 type Duration struct {
 	time.Duration

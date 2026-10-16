@@ -68,14 +68,85 @@ type policyGateError struct{ message string }
 
 func (e *policyGateError) Error() string { return e.message }
 
+// interruptedError reports that SIGINT or SIGTERM stopped the run before it
+// finished.
+//
+// The signal handler used to print "Interrupted, shutting down..." and cancel a
+// context one probe ignored, so the scan carried on until that probe's timeout,
+// and then reported the probes the interrupt had cut short as the target being
+// unreachable, and exited 1. Stopping a scan says nothing about the target.
+type interruptedError struct{ signal os.Signal }
+
+func (e *interruptedError) Error() string {
+	return "Scan stopped: interrupted before it finished, so nothing was reported."
+}
+
+// exitCode is 128 plus the signal number, the shell's own convention for a
+// process ended by a signal, so a script can tell Ctrl+C from a failed scan.
+func (e *interruptedError) exitCode() int {
+	if sig, ok := e.signal.(syscall.Signal); ok {
+		return 128 + int(sig)
+	}
+	return exitScanFailed
+}
+
 func main() {
 	if err := rootCmd.Execute(); err != nil {
-		var gate *policyGateError
-		if errors.As(err, &gate) {
-			os.Exit(exitPolicyFailed)
-		}
-		os.Exit(exitScanFailed)
+		os.Exit(exitCodeFor(err))
 	}
+}
+
+// exitCodeFor maps a run's outcome to the exit codes documented in --help.
+func exitCodeFor(err error) int {
+	var stopped *interruptedError
+	var gate *policyGateError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &stopped):
+		return stopped.exitCode()
+	case errors.As(err, &gate):
+		return exitPolicyFailed
+	}
+	return exitScanFailed
+}
+
+// watchForInterrupts returns a context that is cancelled when SIGINT or SIGTERM
+// arrives, with an *interruptedError naming the signal as its cause, and a
+// function that stops watching.
+//
+// Only the first signal is caught. Notification stops as soon as it arrives,
+// so a second Ctrl+C ends the process at once, should anything ever fail to
+// stop on the first.
+func watchForInterrupts() (context.Context, func()) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+
+	go func() {
+		select {
+		case sig := <-signals:
+			signal.Stop(signals)
+			cancel(&interruptedError{signal: sig})
+		case <-ctx.Done():
+		}
+	}()
+
+	return ctx, func() {
+		signal.Stop(signals)
+		cancel(nil)
+	}
+}
+
+// interruption returns why ctx was cancelled, or nil while it is live. A scan
+// that was cancelled has failed every probe the cancellation cut short, and
+// those failures are not facts about the target, so this is checked before a
+// scan error is reported as one.
+func interruption(ctx context.Context) error {
+	if ctx.Err() == nil {
+		return nil
+	}
+	return context.Cause(ctx)
 }
 
 // policyOutcome turns policy results into the process outcome.
@@ -190,12 +261,21 @@ Exit codes:`,
 		scanner.QuantumGradeBands()[0].Letter,
 		scanner.QuantumGradeBands()[0].Letter,
 		scanner.DescribeBands(scanner.TLSGradeBands()),
+	) + fmt.Sprintf(`
+  %-3d  scanned, and any policy applied was fully evaluated and satisfied
+  %-3d  the scan could not be completed
+  %-3d  a policy was applied and the target did not satisfy it, or the policy
+       could not be fully evaluated, which does not establish compliance
+  %-3d  stopped with Ctrl+C (SIGINT) before the scan finished, so nothing was
+       reported
+  %-3d  stopped with SIGTERM before the scan finished, so nothing was reported
+`,
+		exitCodeFor(nil),
+		exitScanFailed,
+		exitPolicyFailed,
+		exitCodeFor(&interruptedError{signal: syscall.SIGINT}),
+		exitCodeFor(&interruptedError{signal: syscall.SIGTERM}),
 	) + `
-  0  scanned, and any policy applied was fully evaluated and satisfied
-  1  the scan could not be completed
-  2  a policy was applied and the target did not satisfy it, or the policy
-     could not be fully evaluated, which does not establish compliance
-
 Examples:
   tlsanalyzer example.com
   tlsanalyzer example.com:8443
@@ -372,26 +452,13 @@ func runScan(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Handle signals for graceful shutdown
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigChan
-		fmt.Fprintln(os.Stderr, "\nInterrupted, shutting down...")
-		cancel()
-	}()
+	// Ctrl+C or SIGTERM cancels ctx, and every lookup and connection in the scan
+	// takes it, so the scan stops within moments rather than at its timeout.
+	ctx, stopWatching := watchForInterrupts()
+	defer stopWatching()
 
 	// Configure scanner
-	cfg := scanner.DefaultConfig()
-	cfg.Timeout = time.Duration(timeout) * time.Second
-	cfg.ConnectTimeout = time.Duration(timeout/2) * time.Second
-	cfg.SNI = sni
-	cfg.CheckVulns = !skipVulns
-	cfg.CheckQuantum = !skipQuantum
-	cfg.Concurrency = concurrency
+	cfg := scannerConfig()
 
 	// Setup output
 	output := os.Stdout
@@ -433,11 +500,44 @@ func runScan(cmd *cobra.Command, args []string) error {
 	// Determine if batch mode
 	if len(targets) == 1 {
 		// Single target mode
-		return scanSingleTarget(ctx, s.Scan, cnsa2Analyzer, policyEvaluator, targets[0], policy, output)
+		err = scanSingleTarget(ctx, s.Scan, cnsa2Analyzer, policyEvaluator, targets[0], policy, output)
+	} else {
+		// Batch mode
+		err = scanBatchTargets(ctx, s.Scan, cnsa2Analyzer, policyEvaluator, targets, policy, output)
 	}
 
-	// Batch mode
-	return scanBatchTargets(ctx, s.Scan, cnsa2Analyzer, policyEvaluator, targets, policy, output)
+	// A stop the user asked for is reported as one plain line, without the
+	// "Error:" prefix a failed scan carries.
+	var stopped *interruptedError
+	if errors.As(err, &stopped) {
+		cmd.SilenceErrors = true
+		fmt.Fprintln(cmd.ErrOrStderr(), stopped.Error())
+	}
+	return err
+}
+
+// scannerConfig maps the command-line flags onto the scanner's configuration.
+func scannerConfig() *scanner.Config {
+	cfg := scanner.DefaultConfig()
+
+	// --timeout bounds each connection attempt, the TCP connect and the TLS
+	// handshake together, as --help says. It was halved with integer division,
+	// so --timeout 7 allowed 3 seconds, and --timeout 1 became 0, which the
+	// dialer reads as no timeout at all.
+	cfg.ConnectTimeout = time.Duration(timeout) * time.Second
+
+	// One target's scan is a name lookup followed by probes that run side by
+	// side, each bounded by the connection timeout, so twice it covers a target
+	// that uses all of both. The extra second is headroom for the work between
+	// them. This bound only ends a scan that something has stalled; one that
+	// fired first would cut a probe short, which reads as a missing feature.
+	cfg.Timeout = 2*cfg.ConnectTimeout + time.Second
+
+	cfg.SNI = sni
+	cfg.CheckVulns = !skipVulns
+	cfg.CheckQuantum = !skipQuantum
+	cfg.Concurrency = concurrency
+	return cfg
 }
 
 // scanFunc performs one scan.
@@ -451,6 +551,9 @@ type scanFunc func(ctx context.Context, target string) (*types.ScanResult, error
 
 func scanSingleTarget(ctx context.Context, scan scanFunc, cnsa2 *analyzer.CNSA2Analyzer, policyEval *analyzer.PolicyEvaluator, target string, policy *types.Policy, output io.Writer) error {
 	result, err := scan(ctx, target)
+	if stopped := interruption(ctx); stopped != nil {
+		return stopped
+	}
 	if err != nil {
 		return fmt.Errorf("scan failed: %w", sanitize.WrapError(err))
 	}
@@ -501,7 +604,12 @@ func scanBatchTargets(ctx context.Context, scan scanFunc, cnsa2 *analyzer.CNSA2A
 		go func(slot int, t string) {
 			defer wg.Done()
 
-			sem <- struct{}{}        // Acquire
+			// Acquire, unless the run was interrupted while this target waited.
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
 			defer func() { <-sem }() // Release
 
 			result, err := scan(ctx, t)
@@ -546,6 +654,13 @@ func scanBatchTargets(ctx context.Context, scan scanFunc, cnsa2 *analyzer.CNSA2A
 
 	if !noColor && outputFile != "" {
 		fmt.Fprintln(os.Stderr) // New line after progress
+	}
+
+	// An interrupted sweep reports nothing. Listing the targets the interrupt
+	// cut short as targets that could not be scanned told an operator their
+	// hosts were down when nothing was wrong with them.
+	if stopped := interruption(ctx); stopped != nil {
+		return stopped
 	}
 
 	// Output results.

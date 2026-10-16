@@ -428,11 +428,18 @@ FLAGS:
   -h, --help              Help for tlsanalyzer
 
 EXIT CODES:
-  0  scanned, and any policy applied was fully evaluated and satisfied
-  1  the scan could not be completed
-  2  a policy was applied and the target did not satisfy it, or the policy
-     could not be fully evaluated
+  0    scanned, and any policy applied was fully evaluated and satisfied
+  1    the scan could not be completed
+  2    a policy was applied and the target did not satisfy it, or the policy
+       could not be fully evaluated
+  130  stopped with Ctrl+C (SIGINT) before the scan finished, so nothing was
+       reported
+  143  stopped with SIGTERM before the scan finished, so nothing was reported
 ```
+
+`--timeout` bounds each connection attempt, the TCP connect and the TLS
+handshake together, so a server that accepts the connection and never answers
+ends the scan after that many seconds.
 
 `--policy` and `--policy-file` both name a policy, so passing both is an error
 rather than one silently winning.

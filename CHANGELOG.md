@@ -5,6 +5,38 @@ All notable changes to QRAMM TLS Analyzer are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A server that answers and then refuses the handshake is no longer reported as
+  unreachable. Every target that produced no handshake got one message, "host
+  unreachable, port closed, or not speaking TLS", so a DSA-only, an
+  ML-KEM-1024-only or a 3DES-only server read exactly like a closed port, while
+  openssl reached each of them. The message now says how far the connection got:
+  it could not connect (and why, such as "connection refused"), it connected and
+  the server refused the handshake (naming the alert), or it connected and no
+  TLS answer arrived within the timeout. When the one-suite-at-a-time check did
+  get a handshake, the message names the suites the server accepted, so a
+  3DES-only server says it accepted TLS_RSA_WITH_3DES_EDE_CBC_SHA. Every case
+  ends with the `openssl s_client` command that makes the same connection. Such
+  a target is still not graded on any surface.
+- `--timeout` now means what its help says. It was halved, so `--timeout 7`
+  allowed 3 seconds, and `--timeout 1` became no timeout at all: a server that
+  accepted the connection and never answered kept the scan running for minutes.
+  Each connection attempt, the TCP connect and the TLS handshake together, and
+  the name lookup are now bounded by the full value.
+- Ctrl+C and SIGTERM now stop a scan within moments. One probe ignored the
+  cancellation, so the scan ran on until that probe timed out, and then reported
+  the probes the interrupt had cut short as the target being unreachable and
+  exited 1. A stopped scan now prints "Scan stopped: interrupted before it
+  finished, so nothing was reported.", reports nothing, and exits 130 for SIGINT
+  or 143 for SIGTERM. A `--targets` sweep that is interrupted no longer lists the
+  targets it had not finished as targets that could not be scanned. Both exit
+  codes are documented in `--help` and the README.
+- In the text report, the command at the end of a scan error is printed whole on
+  its own line, so it still runs when pasted.
+
 ## [0.4.1] - 2026-08-05
 
 **A patch, and it is safe to take unattended, with one exception noted below.**

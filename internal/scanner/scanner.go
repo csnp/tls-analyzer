@@ -15,11 +15,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/csnp/qramm-tls-analyzer/internal/sanitize"
@@ -38,8 +41,16 @@ type Scanner struct {
 
 // Config holds scanner configuration.
 type Config struct {
-	Timeout        time.Duration
+	// Timeout bounds one target's whole scan, from the name lookup to the last
+	// probe. When it runs out the scan returns an error rather than what it had
+	// measured so far, because a probe cut short reads as a feature the server
+	// lacks. Zero means no bound beyond ConnectTimeout.
+	Timeout time.Duration
+
+	// ConnectTimeout bounds the name lookup and each connection attempt, the
+	// TCP connect and the TLS handshake together. Zero means no bound.
 	ConnectTimeout time.Duration
+
 	Concurrency    int
 	SkipCertVerify bool
 	SNI            string
@@ -94,25 +105,45 @@ func (s *Scanner) Scan(ctx context.Context, target string) (*types.ScanResult, e
 		ScannerVersion: Version,
 	}
 
+	// Every lookup and connection below takes scanCtx, so an interrupt or the
+	// whole-target deadline stops all of them. The lookup and probeConnection
+	// used to take no context at all, so cancelling a scan did not stop it.
+	scanCtx := ctx
+	if s.config.Timeout > 0 {
+		var cancel context.CancelFunc
+		scanCtx, cancel = context.WithTimeout(ctx, s.config.Timeout)
+		defer cancel()
+	}
+
 	// Resolve IP. A name that does not resolve was never measured, and must not
 	// be presented as a scan result.
-	ips, err := net.LookupIP(host)
+	ips, err := s.lookupHost(scanCtx, host)
+	if stopped := s.scanStopped(ctx, scanCtx, host, port); stopped != nil {
+		return nil, stopped
+	}
 	if err != nil || len(ips) == 0 {
 		return nil, fmt.Errorf("cannot resolve %s: %w", host, err)
 	}
-	result.IP = ips[0].String()
+	result.IP = ips[0].IP.String()
 
 	// Run probes concurrently
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 
+	// Each probe keeps the reason its connections failed. They used to be
+	// thrown away, so a target that produced no handshake could only be
+	// described by listing every way that can happen.
+	var connectionErr error
+	var protocolErrs, groupErrs, suiteErrs []error
+
 	// Probe protocols
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		protocols := s.probeProtocols(ctx, host, port)
+		protocols, errs := s.probeProtocols(scanCtx, host, port)
 		mu.Lock()
 		result.Protocols = protocols
+		protocolErrs = errs
 		mu.Unlock()
 	}()
 
@@ -121,12 +152,13 @@ func (s *Scanner) Scan(ctx context.Context, target string) (*types.ScanResult, e
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		cert, chain, ciphers, keyExchanges := s.probeConnection(ctx, host, port)
+		cert, chain, ciphers, keyExchanges, err := s.probeConnection(scanCtx, host, port)
 		mu.Lock()
 		result.Certificate = cert
 		result.CertChain = chain
 		result.CipherSuites = ciphers
 		negotiated = keyExchanges
+		connectionErr = err
 		mu.Unlock()
 	}()
 
@@ -137,10 +169,11 @@ func (s *Scanner) Scan(ctx context.Context, target string) (*types.ScanResult, e
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		groups, unavailable := s.probeKeyExchangeGroups(ctx, host, port)
+		groups, unavailable, errs := s.probeKeyExchangeGroups(scanCtx, host, port)
 		mu.Lock()
 		offered = groups
 		skipped = unavailable
+		groupErrs = errs
 		mu.Unlock()
 	}()
 
@@ -150,13 +183,35 @@ func (s *Scanner) Scan(ctx context.Context, target string) (*types.ScanResult, e
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		ciphers, _ := s.probeCipherSuites(ctx, host, port)
+		ciphers, _, errs := s.probeCipherSuites(scanCtx, host, port)
 		mu.Lock()
 		offeredCiphers = ciphers
+		suiteErrs = errs
 		mu.Unlock()
 	}()
 
-	wg.Wait()
+	// Wait for the probes, or for the scan to be stopped. Every probe takes
+	// scanCtx and returns promptly once it ends; not waiting on them as well is
+	// what keeps an interrupt prompt if a probe ever blocks on something that
+	// does not take a context. A probe still running then writes only to this
+	// result, which is discarded.
+	probed := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(probed)
+	}()
+	select {
+	case <-probed:
+	case <-scanCtx.Done():
+	}
+
+	// A probe cut short by an interrupt or the deadline failed, and that failure
+	// is not a fact about the target. Reporting what was left would present a
+	// version or a suite the scan never finished asking about as one the server
+	// does not support, so a stopped scan reports nothing.
+	if stopped := s.scanStopped(ctx, scanCtx, host, port); stopped != nil {
+		return nil, stopped
+	}
 
 	result.CipherSuites = mergeCipherSuites(result.CipherSuites, offeredCiphers)
 
@@ -166,9 +221,12 @@ func (s *Scanner) Scan(ctx context.Context, target string) (*types.ScanResult, e
 	// --targets sweep every typo produced a confident failing row.
 	if !anyProtocolSupported(result.Protocols) && result.Certificate == nil &&
 		len(negotiated) == 0 && len(offered) == 0 {
-		return nil, fmt.Errorf(
-			"no TLS connection could be established to %s:%d (host unreachable, "+
-				"port closed, or not speaking TLS)", host, port)
+		// The default-settings connection first, since it is the handshake an
+		// ordinary client attempts, then the narrower probes.
+		attempts := append([]error{connectionErr}, protocolErrs...)
+		attempts = append(attempts, groupErrs...)
+		attempts = append(attempts, suiteErrs...)
+		return nil, s.noHandshakeError(host, port, attempts, offeredCiphers)
 	}
 
 	result.KeyExchanges = mergeKeyExchanges(negotiated, offered)
@@ -325,8 +383,9 @@ func anyProtocolSupported(protocols []types.Protocol) bool {
 	return false
 }
 
-// probeProtocols checks which TLS versions are supported.
-func (s *Scanner) probeProtocols(ctx context.Context, host string, port int) []types.Protocol {
+// probeProtocols checks which TLS versions are supported, and returns why each
+// version's attempt failed, in the same order.
+func (s *Scanner) probeProtocols(ctx context.Context, host string, port int) ([]types.Protocol, []error) {
 	versions := []struct {
 		version uint16
 		name    string
@@ -341,6 +400,7 @@ func (s *Scanner) probeProtocols(ctx context.Context, host string, port int) []t
 	// always matches the declared version order (highest first), independent of
 	// which probe finishes first.
 	protocols := make([]types.Protocol, len(versions))
+	errs := make([]error, len(versions))
 	var wg sync.WaitGroup
 
 	// Check each version concurrently
@@ -356,9 +416,11 @@ func (s *Scanner) probeProtocols(ctx context.Context, host string, port int) []t
 				ServerName:         s.getSNI(host),
 			}
 
+			err := s.tryConnect(ctx, host, port, cfg)
+			errs[idx] = err
 			protocols[idx] = types.Protocol{
 				Version:   name,
-				Supported: s.tryConnect(ctx, host, port, cfg),
+				Supported: err == nil,
 			}
 		}(i, v.version, v.name)
 	}
@@ -374,7 +436,7 @@ func (s *Scanner) probeProtocols(ctx context.Context, host string, port int) []t
 		}
 	}
 
-	return protocols
+	return protocols, errs
 }
 
 // mergeKeyExchanges combines the group this scan negotiated with the groups the
@@ -440,9 +502,10 @@ func toolchainSupportsGroup(id tls.CurveID) bool {
 //
 // Groups this Go build cannot offer are skipped rather than reported
 // unsupported; skipped groups are returned so callers can be explicit about
-// coverage instead of implying a negative result.
+// coverage instead of implying a negative result. failures holds why each
+// failed attempt failed.
 func (s *Scanner) probeKeyExchangeGroups(ctx context.Context, host string, port int) (
-	supported []types.KeyExchange, skipped []string) {
+	supported []types.KeyExchange, skipped []string, failures []error) {
 
 	candidates := []tls.CurveID{
 		groupX25519MLKEM768,
@@ -457,6 +520,7 @@ func (s *Scanner) probeKeyExchangeGroups(ctx context.Context, host string, port 
 	type probeResult struct {
 		ke      *types.KeyExchange
 		skipped string
+		err     error
 	}
 	results := make([]probeResult, len(candidates))
 
@@ -479,21 +543,16 @@ func (s *Scanner) probeKeyExchangeGroups(ctx context.Context, host string, port 
 				CurvePreferences:   []tls.CurveID{group},
 			}
 
-			addr := net.JoinHostPort(host, strconv.Itoa(port))
-			dialer := &tls.Dialer{
-				NetDialer: &net.Dialer{Timeout: s.config.ConnectTimeout},
-				Config:    cfg,
-			}
-
-			conn, err := dialer.DialContext(ctx, "tcp", addr)
+			conn, err := s.dialTLS(ctx, host, port, cfg)
 			if err != nil {
+				results[idx] = probeResult{err: err}
 				return
 			}
 			defer func() { _ = conn.Close() }()
 
 			// Confirm the server actually selected the offered group rather
 			// than assuming a successful handshake implies it.
-			state := conn.(*tls.Conn).ConnectionState()
+			state := conn.ConnectionState()
 			if state.CurveID == group {
 				results[idx] = probeResult{ke: keyExchangeFromGroup(group)}
 			}
@@ -507,9 +566,11 @@ func (s *Scanner) probeKeyExchangeGroups(ctx context.Context, host string, port 
 			supported = append(supported, *r.ke)
 		case r.skipped != "":
 			skipped = append(skipped, r.skipped)
+		case r.err != nil:
+			failures = append(failures, r.err)
 		}
 	}
-	return supported, skipped
+	return supported, skipped, failures
 }
 
 // probeCipherSuites enumerates which TLS 1.2 and earlier cipher suites the
@@ -524,15 +585,16 @@ func (s *Scanner) probeKeyExchangeGroups(ctx context.Context, host string, port 
 // Config.CipherSuites for TLS 1.3 and always offers all three, so the only TLS
 // 1.3 suite observable from here is the negotiated one. That limit is reported
 // to the caller rather than hidden, so an absent suite is never mistaken for an
-// unsupported one.
+// unsupported one. failures holds why each failed attempt failed.
 func (s *Scanner) probeCipherSuites(ctx context.Context, host string, port int) (
-	supported []types.CipherSuite, tls13Enumerable bool) {
+	supported []types.CipherSuite, tls13Enumerable bool, failures []error) {
 
 	candidates := tls.CipherSuites()
 	candidates = append(candidates, tls.InsecureCipherSuites()...)
 
 	type slot struct {
-		cs *types.CipherSuite
+		cs  *types.CipherSuite
+		err error
 	}
 	results := make([]slot, len(candidates))
 
@@ -556,19 +618,14 @@ func (s *Scanner) probeCipherSuites(ctx context.Context, host string, port int) 
 				CipherSuites:       []uint16{id},
 			}
 
-			addr := net.JoinHostPort(host, strconv.Itoa(port))
-			dialer := &tls.Dialer{
-				NetDialer: &net.Dialer{Timeout: s.config.ConnectTimeout},
-				Config:    cfg,
-			}
-
-			conn, err := dialer.DialContext(ctx, "tcp", addr)
+			conn, err := s.dialTLS(ctx, host, port, cfg)
 			if err != nil {
+				results[idx] = slot{err: err}
 				return
 			}
 			defer func() { _ = conn.Close() }()
 
-			state := conn.(*tls.Conn).ConnectionState()
+			state := conn.ConnectionState()
 			if state.CipherSuite != id {
 				return
 			}
@@ -578,8 +635,11 @@ func (s *Scanner) probeCipherSuites(ctx context.Context, host string, port int) 
 	wg.Wait()
 
 	for _, r := range results {
-		if r.cs != nil {
+		switch {
+		case r.cs != nil:
 			supported = append(supported, *r.cs)
+		case r.err != nil:
+			failures = append(failures, r.err)
 		}
 	}
 
@@ -590,7 +650,7 @@ func (s *Scanner) probeCipherSuites(ctx context.Context, host string, port int) 
 		return supported[i].Name < supported[j].Name
 	})
 
-	return supported, false
+	return supported, false, failures
 }
 
 // isTLS13Suite reports whether a cipher suite identifier belongs to TLS 1.3.
@@ -603,21 +663,19 @@ func isTLS13Suite(id uint16) bool {
 	return false
 }
 
-// probeConnection connects with best available settings and extracts info.
+// probeConnection connects with best available settings and extracts info, or
+// returns why the connection failed.
 func (s *Scanner) probeConnection(ctx context.Context, host string, port int) (
-	*types.Certificate, []types.Certificate, []types.CipherSuite, []types.KeyExchange) {
+	*types.Certificate, []types.Certificate, []types.CipherSuite, []types.KeyExchange, error) {
 
 	cfg := &tls.Config{
 		InsecureSkipVerify: true,
 		ServerName:         s.getSNI(host),
 	}
 
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	dialer := &net.Dialer{Timeout: s.config.ConnectTimeout}
-
-	conn, err := tls.DialWithDialer(dialer, "tcp", addr, cfg)
+	conn, err := s.dialTLS(ctx, host, port, cfg)
 	if err != nil {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, err
 	}
 	defer conn.Close()
 
@@ -666,23 +724,289 @@ func (s *Scanner) probeConnection(ctx context.Context, host string, port int) (
 		keyExchanges = append(keyExchanges, *ke)
 	}
 
-	return cert, chain, ciphers, keyExchanges
+	return cert, chain, ciphers, keyExchanges, nil
 }
 
-// tryConnect attempts a TLS connection with the given config.
-func (s *Scanner) tryConnect(ctx context.Context, host string, port int, cfg *tls.Config) bool {
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	dialer := &tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: s.config.ConnectTimeout},
-		Config:    cfg,
+// tryConnect attempts a TLS connection with the given config, and returns why
+// it failed, or nil if the handshake completed.
+func (s *Scanner) tryConnect(ctx context.Context, host string, port int, cfg *tls.Config) error {
+	conn, err := s.dialTLS(ctx, host, port, cfg)
+	if err != nil {
+		return err
+	}
+	_ = conn.Close()
+	return nil
+}
+
+// attemptContext bounds one lookup or connection attempt by the connection
+// timeout, inside whatever bound ctx already carries.
+func (s *Scanner) attemptContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s.config.ConnectTimeout > 0 {
+		return context.WithTimeout(ctx, s.config.ConnectTimeout)
+	}
+	return context.WithCancel(ctx)
+}
+
+// lookupHost resolves the target's name within the connection timeout, and
+// stops when ctx ends, so a slow resolver neither outlasts --timeout nor
+// ignores an interrupt.
+func (s *Scanner) lookupHost(ctx context.Context, host string) ([]net.IPAddr, error) {
+	ctx, cancel := s.attemptContext(ctx)
+	defer cancel()
+	return net.DefaultResolver.LookupIPAddr(ctx, host)
+}
+
+// connectionStage says how far a connection attempt got before it failed.
+type connectionStage int
+
+const (
+	// stageConnect: the TCP connection was never established.
+	stageConnect connectionStage = iota
+	// stageHandshake: the TCP connection was established, and then the TLS
+	// handshake failed.
+	stageHandshake
+)
+
+// attemptError is why one probe connection produced no handshake.
+type attemptError struct {
+	stage connectionStage
+	// answered records whether the server sent anything before the failure.
+	answered bool
+	// timedOut records that the connection timeout ran out, as opposed to the
+	// scan being stopped or the server ending the attempt.
+	timedOut bool
+	timeout  time.Duration
+	err      error
+}
+
+func (e *attemptError) Error() string { return e.err.Error() }
+
+func (e *attemptError) Unwrap() error { return e.err }
+
+// watchedConn records whether the server sent anything, so a server that
+// accepted the connection and stayed silent can be told from one that began a
+// handshake and stalled.
+type watchedConn struct {
+	net.Conn
+	answered atomic.Bool
+}
+
+func (c *watchedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.answered.Store(true)
+	}
+	return n, err
+}
+
+// dialTLS opens one probe connection to the target. Every probe connects
+// through here.
+//
+// The TCP connect and the TLS handshake share one deadline, the connection
+// timeout, and both stop as soon as ctx ends. probeConnection used to dial
+// without the context, so an interrupted scan ran on until the timeout, and a
+// zero timeout, which --timeout 1 produced, made that never. The two stages are
+// timed together but reported apart, because a server that answered and
+// refused the handshake is a different fact from one that could not be reached.
+func (s *Scanner) dialTLS(ctx context.Context, host string, port int, cfg *tls.Config) (*tls.Conn, error) {
+	attemptCtx, cancel := s.attemptContext(ctx)
+	defer cancel()
+
+	failed := func(stage connectionStage, answered bool, err error) error {
+		return &attemptError{
+			stage:    stage,
+			answered: answered,
+			timedOut: ctx.Err() == nil && errors.Is(attemptCtx.Err(), context.DeadlineExceeded),
+			timeout:  s.config.ConnectTimeout,
+			err:      err,
+		}
 	}
 
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
+	raw, err := (&net.Dialer{}).DialContext(attemptCtx, "tcp", addr)
 	if err != nil {
-		return false
+		return nil, failed(stageConnect, false, err)
 	}
-	conn.Close()
-	return true
+
+	watched := &watchedConn{Conn: raw}
+	conn := tls.Client(watched, cfg)
+	if err := conn.HandshakeContext(attemptCtx); err != nil {
+		_ = raw.Close()
+		return nil, failed(stageHandshake, watched.answered.Load(), err)
+	}
+	return conn, nil
+}
+
+// scanStopped reports why a scan ended before it finished, or nil if it has
+// not. The caller cancelling ctx, as an interrupt does, is reported as a stop,
+// with the cause the caller gave; the scan's own Timeout running out is
+// reported as that.
+func (s *Scanner) scanStopped(ctx, scanCtx context.Context, host string, port int) error {
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
+	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("the scan of %s was stopped before it finished: %w",
+			addr, context.Cause(ctx))
+	case scanCtx.Err() != nil:
+		// The command ends the message, so nothing may follow it, including a
+		// wrapped error's text.
+		return fmt.Errorf("the scan of %s did not finish within %s, so nothing it measured "+
+			"is reported. %s%s", addr, s.config.Timeout,
+			types.ScanErrorVerifyLead, s.verifyCommand(host, port))
+	}
+	return nil
+}
+
+// maxSuitesNamed caps how many accepted suites a failure message lists, so the
+// message stays inside the report's length budget with its command intact.
+const maxSuitesNamed = 4
+
+// noHandshakeError explains why a target that resolved produced no handshake
+// this scanner could measure.
+//
+// It used to say "host unreachable, port closed, or not speaking TLS" for every
+// case and kept none of the probes' errors, so a DSA-only, an ML-KEM-1024-only
+// and a 3DES-only server, each of which openssl negotiates, read exactly like a
+// closed port, and the reader had no next step. The message now says how far
+// the connection got and what was seen there, and ends with the openssl
+// command that makes the same connection.
+//
+// It names no list of algorithms this scanner cannot negotiate. Which ones
+// those are depends on the Go toolchain and its GODEBUG settings, so a list
+// written here would go stale; the suites the server was seen to accept are a
+// measurement, and are named.
+func (s *Scanner) noHandshakeError(host string, port int, attempts []error,
+	accepted []types.CipherSuite) error {
+
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
+	failure := mostSpecificFailure(attempts)
+
+	var b strings.Builder
+	var header tls.RecordHeaderError
+	switch {
+	case failure == nil:
+		fmt.Fprintf(&b, "connected to %s, but no handshake produced anything this scanner "+
+			"could measure.", addr)
+	case failure.stage == stageConnect:
+		fmt.Fprintf(&b, "could not connect to %s: %s.", addr, connectFailureReason(failure))
+	case failure.timedOut && !failure.answered:
+		fmt.Fprintf(&b, "connected to %s, but no TLS answer arrived within %s. The server may "+
+			"not be speaking TLS on this port, or may need longer to answer.",
+			addr, failure.timeout)
+	case failure.timedOut:
+		fmt.Fprintf(&b, "connected to %s, but the TLS handshake did not finish within %s.",
+			addr, failure.timeout)
+	case errors.As(failure.err, &header):
+		fmt.Fprintf(&b, "connected to %s, but the answer is not TLS (%s).",
+			addr, strings.TrimPrefix(header.Msg, "tls: "))
+	default:
+		fmt.Fprintf(&b, "connected to %s, but the TLS handshake failed: %s. The server may "+
+			"accept only algorithms this scanner cannot offer.",
+			addr, handshakeFailureReason(failure))
+	}
+
+	if len(accepted) > 0 {
+		names := make([]string, 0, len(accepted))
+		for _, cs := range accepted {
+			names = append(names, cs.Name)
+		}
+		if len(names) > maxSuitesNamed {
+			names = append(names[:maxSuitesNamed],
+				fmt.Sprintf("%d more", len(names)-maxSuitesNamed))
+		}
+		fmt.Fprintf(&b, " When offered one cipher suite at a time, the server accepted %s.",
+			strings.Join(names, ", "))
+	}
+
+	fmt.Fprintf(&b, " %s%s", types.ScanErrorVerifyLead, s.verifyCommand(host, port))
+	return errors.New(b.String())
+}
+
+// mostSpecificFailure picks the attempt error that says the most about the
+// target: the first that got as far as a handshake, since having reached the
+// server is the more specific fact, and otherwise the first of all.
+func mostSpecificFailure(attempts []error) *attemptError {
+	var first *attemptError
+	for _, err := range attempts {
+		var failure *attemptError
+		if !errors.As(err, &failure) {
+			continue
+		}
+		if failure.stage == stageHandshake {
+			return failure
+		}
+		if first == nil {
+			first = failure
+		}
+	}
+	return first
+}
+
+// connectFailureReason renders why a TCP connection was not established:
+// "connection refused", "no route to host", or the timeout that ran out.
+func connectFailureReason(failure *attemptError) string {
+	if failure.timedOut {
+		return fmt.Sprintf("no answer within %s", failure.timeout)
+	}
+	var errno syscall.Errno
+	if errors.As(failure.err, &errno) {
+		return errno.Error()
+	}
+	var opErr *net.OpError
+	if errors.As(failure.err, &opErr) && opErr.Err != nil {
+		return opErr.Err.Error()
+	}
+	return failure.err.Error()
+}
+
+// handshakeFailureReason renders why a handshake failed after the connection
+// was established.
+func handshakeFailureReason(failure *attemptError) string {
+	// crypto/tls reports an alert from the server as a "remote error".
+	var opErr *net.OpError
+	if errors.As(failure.err, &opErr) && opErr.Op == "remote error" && opErr.Err != nil {
+		return fmt.Sprintf("the server refused it with the alert %q",
+			strings.TrimPrefix(opErr.Err.Error(), "tls: "))
+	}
+	if errors.Is(failure.err, io.EOF) || errors.Is(failure.err, io.ErrUnexpectedEOF) ||
+		errors.Is(failure.err, syscall.ECONNRESET) || errors.Is(failure.err, syscall.EPIPE) {
+		if failure.answered {
+			return "the server closed the connection partway through"
+		}
+		return "the server closed the connection without answering"
+	}
+	return strings.TrimPrefix(failure.err.Error(), "tls: ")
+}
+
+// verifyCommand is the openssl command that makes the connection this scanner
+// made, so a reader can check a failure for themselves. -servername is passed
+// only for a name: this scanner sends no SNI for an IP address, and openssl
+// sends none unless told to. Each value is quoted when it holds anything a
+// shell would act on, so the command still runs as printed, including an IPv6
+// literal, whose brackets zsh would read as a pattern.
+func (s *Scanner) verifyCommand(host string, port int) string {
+	cmd := "openssl s_client -connect " + shellWord(net.JoinHostPort(host, strconv.Itoa(port)))
+	if sni := s.getSNI(host); net.ParseIP(sni) == nil {
+		cmd += " -servername " + shellWord(sni)
+	}
+	return cmd + " </dev/null"
+}
+
+// shellWord returns s unchanged when every character is one a shell passes
+// through literally, and single-quoted otherwise.
+func shellWord(s string) string {
+	plain := s != ""
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			r == '.' || r == '-' || r == '_' || r == ':') {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func (s *Scanner) getSNI(host string) string {

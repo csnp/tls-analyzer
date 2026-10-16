@@ -359,6 +359,8 @@ pipeline directly:
 | 0 | Scanned, and any policy applied was fully evaluated and satisfied |
 | 1 | The scan could not be completed |
 | 2 | A policy was applied and the target did not satisfy it, or the policy could not be fully evaluated |
+| 130 | Stopped with Ctrl+C (SIGINT) before the scan finished, so nothing was reported |
+| 143 | Stopped with SIGTERM before the scan finished, so nothing was reported |
 
 Exit code 2 also covers an evaluation that skipped a rule, because a verdict
 that skipped rules has established compliance with the part of the policy that
