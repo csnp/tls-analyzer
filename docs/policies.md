@@ -371,18 +371,26 @@ that skipped rules has established compliance with the part of the policy that
 ran and not with the policy. The report lists any such rule under
 "Not evaluated".
 
+In `--format json` the verdict is `policyResult.status`, one of `compliant`,
+`non-compliant` or `compliance not established`, and `policyResult.compliant`
+is `true` only for `compliant`. When `complete` is `false`, `score` covers only
+the rules that were checked.
+
 ```bash
-# Fails the job when the policy is not satisfied
+# Fails the job when the policy is not satisfied or not fully evaluated
 tlsanalyzer api.example.com --policy-file my-policy.yaml
 
-# Get compliance score
-SCORE=$(tlsanalyzer api.example.com --policy-file my-policy.yaml --format json | \
-  jq -r '.policyResult.score')
-echo "Compliance Score: $SCORE/100"
+# A pipe reports the exit status of its last command unless pipefail is set,
+# so set it wherever the output goes through jq
+set -o pipefail
 
-# Check specific violations
+# Print the verdict and score
 tlsanalyzer api.example.com --policy-file my-policy.yaml --format json | \
-  jq '.policyResult.violations[]'
+  jq -r '.policyResult | "Status: \(.status), score \(.score)/100 (complete: \(.complete))"'
+
+# Check specific violations, and the rules that were not evaluated
+tlsanalyzer api.example.com --policy-file my-policy.yaml --format json | \
+  jq '.policyResult | {violations, skippedRules}'
 ```
 
 ## Policy Validation

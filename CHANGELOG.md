@@ -5,6 +5,38 @@ All notable changes to QRAMM TLS Analyzer are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`policyResult.compliant` is `false` when a policy rule was not checked.**
+  It was set from the violation count alone, so a policy with a rule the scan
+  did not check, and no rule that failed, produced `"compliant": true` beside
+  `"complete": false`, and the text report printed `✓ COMPLIANT` beside its
+  not-comparable note. Two ways reached it: `--skip-quantum` with a policy that
+  sets `quantum.minQuantumScore`, and a policy that sets
+  `certificate.requireCt`, which this scanner cannot check. The exit code was
+  already 2 and is unchanged. The text report now prints
+  `COMPLIANCE NOT ESTABLISHED` with no check mark, keeps the not-comparable
+  note, and the exit message still says the policy could not be fully
+  evaluated. **A script that read `compliant` as `true` for such an evaluation
+  now reads `false`.**
+- The policy examples in `docs/ci-cd-integration.md` (GitHub Actions, GitLab and
+  Jenkins) decided by reading `.policyResult.compliant`, and the weekly example
+  in `docs/cnsa-2.0-compliance.md` piped into `jq -e` without `pipefail`, so its
+  warning did not fire on exit 2. They now decide on the exit status, set
+  `pipefail` where the output goes through a pipe, print `status`, and say that
+  `score` covers only the rules that were checked when `complete` is `false`.
+  The examples in `docs/policies.md` set `pipefail` and print `status` as well.
+
+### Added
+
+- `policyResult.status` in `--format json`: `compliant`, `non-compliant` or
+  `compliance not established`. A failed rule is `non-compliant` whether or not
+  another rule was skipped; with nothing failed, a rule that was not checked is
+  `compliance not established`. The text report's status line follows the same
+  rule.
+
 ## [0.4.1] - 2026-08-05
 
 **A patch, and it is safe to take unattended, with one exception noted below.**

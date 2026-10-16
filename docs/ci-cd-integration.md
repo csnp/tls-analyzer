@@ -80,6 +80,17 @@ jobs:
 
 ### Policy Compliance Gate
 
+Decide on the exit status, not on a field of the JSON. `tlsanalyzer` exits 0
+when the policy was fully evaluated and satisfied, 2 when it was not satisfied
+or could not be fully evaluated, and 1 when the scan could not run. The JSON
+`policyResult.status` field says which of the three verdicts applies:
+`compliant`, `non-compliant` or `compliance not established`. `compliant` is
+`true` only for the first. When `complete` is `false`, `score` covers only the
+rules that were checked, and `skippedRules` lists the ones that were not.
+
+The examples below save the report with `-o`, which can leave an empty file
+when the scan could not run, so they read it only when it is not empty.
+
 ```yaml
 name: TLS Policy Compliance
 
@@ -105,17 +116,22 @@ jobs:
 
       - name: Check Compliance
         run: |
-          RESULT=$(tlsanalyzer api.example.com --policy cnsa-2.0-2027 --format json)
-          COMPLIANT=$(echo $RESULT | jq -r '.policyResult.compliant')
-          SCORE=$(echo $RESULT | jq -r '.policyResult.score')
+          CODE=0
+          tlsanalyzer api.example.com --policy cnsa-2.0-2027 --format json \
+            -o compliance.json || CODE=$?
 
-          echo "Compliance: $COMPLIANT"
-          echo "Score: $SCORE/100"
+          if [ -s compliance.json ]; then
+            # When complete is false, score covers only the rules that were checked.
+            jq -r '.policyResult | "Status: \(.status)", "Score: \(.score)/100 (complete: \(.complete))"' \
+              compliance.json
+          fi
 
-          if [ "$COMPLIANT" != "true" ]; then
-            echo "::error::Policy compliance check failed"
-            echo $RESULT | jq '.policyResult.violations[]'
-            exit 1
+          if [ "$CODE" -ne 0 ]; then
+            echo "::error::Policy compliance check failed (exit $CODE)"
+            if [ -s compliance.json ]; then
+              jq '.policyResult | {violations, skippedRules}' compliance.json
+            fi
+            exit "$CODE"
           fi
 ```
 
@@ -211,13 +227,19 @@ tls_compliance_check:
   script:
     - go install github.com/csnp/qramm-tls-analyzer/cmd/tlsanalyzer@latest
     - |
-      RESULT=$(tlsanalyzer $TARGET --policy $POLICY --format json)
-      echo $RESULT > compliance-report.json
-      COMPLIANT=$(echo $RESULT | jq -r '.policyResult.compliant')
-      if [ "$COMPLIANT" != "true" ]; then
-        echo "Policy compliance check failed"
-        echo $RESULT | jq '.policyResult.violations[]'
-        exit 1
+      CODE=0
+      tlsanalyzer $TARGET --policy $POLICY --format json -o compliance-report.json || CODE=$?
+      if [ -s compliance-report.json ]; then
+        # When complete is false, score covers only the rules that were checked.
+        jq -r '.policyResult | "Status: \(.status)", "Score: \(.score)/100 (complete: \(.complete))"' \
+          compliance-report.json
+      fi
+      if [ "$CODE" -ne 0 ]; then
+        echo "Policy compliance check failed (exit $CODE)"
+        if [ -s compliance-report.json ]; then
+          jq '.policyResult | {violations, skippedRules}' compliance-report.json
+        fi
+        exit "$CODE"
       fi
   artifacts:
     paths:
@@ -254,13 +276,20 @@ pipeline {
         stage('Policy Check') {
             steps {
                 script {
-                    def result = sh(
-                        script: 'tlsanalyzer ${TARGET} --policy cnsa-2.0-2027 --format json',
-                        returnStdout: true
+                    // The workspace persists between builds, so remove the
+                    // previous report before writing this one.
+                    def code = sh(
+                        script: 'rm -f compliance.json; tlsanalyzer ${TARGET} --policy cnsa-2.0-2027 --format json -o compliance.json',
+                        returnStatus: true
                     )
-                    def json = readJSON text: result
-                    if (!json.policyResult.compliant) {
-                        error "TLS Policy compliance check failed"
+                    def report = fileExists('compliance.json') ? readFile('compliance.json').trim() : ''
+                    if (report) {
+                        def pr = (readJSON(text: report)).policyResult
+                        // When complete is false, score covers only the rules that were checked.
+                        echo "Status: ${pr.status}, score ${pr.score}/100 (complete: ${pr.complete})"
+                    }
+                    if (code != 0) {
+                        error "TLS policy compliance check failed (exit ${code})"
                     }
                 }
             }

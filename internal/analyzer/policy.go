@@ -996,13 +996,17 @@ func (e *PolicyEvaluator) Evaluate(result *types.ScanResult, policy *types.Polic
 	// Evaluate quantum rules
 	e.evaluateQuantum(result, &policy.Rules.Quantum, pr)
 
-	// Set compliant flag
-	pr.Compliant = len(pr.Violations) == 0
-
 	// A verdict that skipped rules is about a smaller set than the policy
 	// defines, so it is not comparable with a full evaluation in either
 	// direction.
 	pr.Complete = len(pr.SkippedRules) == 0
+
+	// Compliant used to be set from the violation count alone, so a policy
+	// with a rule this scan did not check and nothing failed reported
+	// "compliant": true beside "complete": false. The exit code was already 2,
+	// but CI scripts that read the field, and saved reports, read true.
+	pr.Status = pr.Verdict()
+	pr.Compliant = pr.Status == types.PolicyStatusCompliant
 
 	// Calculate score
 	pr.Score = e.calculateScore(pr, policy)

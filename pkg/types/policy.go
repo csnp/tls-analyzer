@@ -150,14 +150,33 @@ type SkippedPolicyRule struct {
 	Reason string `json:"reason"`
 }
 
+// The three policy verdicts, chosen by PolicyResult.Verdict. The JSON status
+// field carries these values and the text report prints them in capitals.
+const (
+	PolicyStatusCompliant      = "compliant"
+	PolicyStatusNonCompliant   = "non-compliant"
+	PolicyStatusNotEstablished = "compliance not established"
+)
+
 // PolicyResult contains the results of policy evaluation.
 type PolicyResult struct {
 	PolicyName string `json:"policyName"`
-	Compliant  bool   `json:"compliant"`
-	Score      int    `json:"score"`
+
+	// Compliant is true only when every rule in the policy was checked and none
+	// failed. A rule that was not checked makes it false, because a reader that
+	// tests for true must not proceed on an evaluation that did not establish
+	// compliance. It stays a plain boolean so existing readers keep working.
+	Compliant bool `json:"compliant"`
+
+	// Status is the verdict in words, one of the PolicyStatus values. It is
+	// what separates a failed rule from a rule that was not checked, which
+	// Compliant alone reports the same way.
+	Status string `json:"status"`
+
+	Score int `json:"score"`
 
 	// Complete is false when at least one rule was skipped, which makes both
-	// Compliant and Score answers about a smaller set of rules than the policy
+	// the verdict and Score answers about a smaller set of rules than the policy
 	// defines. Score is computed by deducting from 100, so a skipped rule can
 	// only raise it, and declining a check must never read as an improvement.
 	//
@@ -175,6 +194,28 @@ type PolicyResult struct {
 
 	Violations []PolicyViolation `json:"violations"`
 	Warnings   []PolicyViolation `json:"warnings"`
+}
+
+// Verdict applies the one rule every format uses to state a policy verdict. A
+// failed rule makes the result non-compliant whether or not another rule was
+// skipped. With nothing failed, a rule that was not checked means compliance is
+// not established. Only an evaluation that checked every rule and failed none
+// is compliant.
+//
+// It reads Violations, SkippedRules, Complete and Compliant rather than Status,
+// so a PolicyResult built without Evaluate is judged by the same rule. It
+// fails closed: a result marked not compliant and complete stays non-compliant
+// with no violation listed, and the zero value is not established.
+func (pr *PolicyResult) Verdict() string {
+	switch {
+	case len(pr.Violations) > 0:
+		return PolicyStatusNonCompliant
+	case !pr.Complete || len(pr.SkippedRules) > 0:
+		return PolicyStatusNotEstablished
+	case !pr.Compliant:
+		return PolicyStatusNonCompliant
+	}
+	return PolicyStatusCompliant
 }
 
 // DefaultPolicies contains built-in policies.

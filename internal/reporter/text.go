@@ -654,9 +654,17 @@ func (r *TextReporter) printPolicyResult(w io.Writer, pr *types.PolicyResult) {
 	fmt.Fprintf(w, "  %s\n", r.color(colorBold+colorCyan, "POLICY EVALUATION"))
 	fmt.Fprintf(w, "%s\n\n", r.color(colorBold, "───────────────────────────────────────────────────────────────"))
 
-	// Policy name and compliance status
-	complianceStatus := r.color(colorGreen+colorBold, "✓ COMPLIANT")
-	if !pr.Compliant {
+	// Policy name and compliance status. The label follows the verdict rule
+	// the JSON status field carries. Chosen from Compliant alone, an
+	// evaluation that failed nothing and skipped a rule printed a check mark
+	// and COMPLIANT.
+	var complianceStatus string
+	switch pr.Verdict() {
+	case types.PolicyStatusCompliant:
+		complianceStatus = r.color(colorGreen+colorBold, "✓ COMPLIANT")
+	case types.PolicyStatusNotEstablished:
+		complianceStatus = r.color(colorYellow+colorBold, "COMPLIANCE NOT ESTABLISHED")
+	default:
 		complianceStatus = r.color(colorRed+colorBold, "✗ NON-COMPLIANT")
 	}
 
