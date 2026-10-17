@@ -32,13 +32,18 @@ import (
 //     speak TLS: TestAServerSharingNoKeyExchangeGroupIsNotReportedUnreachable.
 //   - the tls.RecordHeaderError case in noHandshakeError removed:
 //     TestAServiceThatDoesNotSpeakTLSIsNamedAsSuch.
-//   - hybridGroupsNotOffered returns nil, as it does when no ClientHello was
-//     read: TestHybridGroupsNotOfferedMatchesAHandshake, on any build that does
-//     not offer the P-curve hybrids.
-//   - hybridGroupsNotOffered decides by toolchainSupportsGroup instead of
-//     reading a ClientHello: TestHybridGroupsNotOfferedMatchesAHandshake, on a
-//     Go 1.26 or later toolchain, which names the P-curve hybrids but keeps them
-//     disabled for a module declaring go 1.25.
+//   - groupsNotOffered returns nil, as it does when no ClientHello was read:
+//     TestGroupsNotOfferedMatchesAHandshake, on any build that does not offer
+//     the P-curve hybrids.
+//   - groupsNotOffered decides by toolchainSupportsGroup instead of reading a
+//     ClientHello: TestGroupsNotOfferedMatchesAHandshake, on a Go 1.26 or later
+//     toolchain, which names the P-curve hybrids but keeps them disabled for a
+//     module declaring go 1.25.
+//   - groupsNotOffered checks only the hybrid groups, as the code before it
+//     did: TestGroupsNotOfferedMatchesAHandshake and
+//     TestAHandshakeFailureNamesTheGroupsThisBuildLeavesOut, both run by
+//     TestGroupCoverageUnderFIPS140 with GODEBUG=fips140=on, which leaves X25519
+//     out. Both failed on that code.
 
 // startTLSServerWithConfig serves cfg on a loopback port for the duration of
 // the test. Every accepted connection runs the server side of a handshake, so
@@ -217,18 +222,54 @@ func TestAClosedPortIsStillReportedUnreachable(t *testing.T) {
 	}
 }
 
-// TestHybridGroupsNotOfferedMatchesAHandshake checks the groups the error names
-// against what crypto/tls does in this build: a hybrid group is listed as not
-// offered exactly when a client and a server that both allow only that group
-// cannot negotiate it.
-func TestHybridGroupsNotOfferedMatchesAHandshake(t *testing.T) {
+// TestAHandshakeFailureNamesTheGroupsThisBuildLeavesOut serves X25519 alone. A
+// build that leaves X25519 out of its ClientHello, as GODEBUG=fips140=on does,
+// cannot complete a handshake with it, and the error named only the P-curve
+// hybrids as the groups this scanner does not offer. It must name every group
+// this build leaves out, X25519 included. TestGroupCoverageUnderFIPS140 runs it
+// in that mode; a build that offers X25519 scans this server, so it is skipped.
+func TestAHandshakeFailureNamesTheGroupsThisBuildLeavesOut(t *testing.T) {
 	notBefore, notAfter := validFrom()
 	cert := issueLeaf(t, []string{"localhost"}, nil, notBefore, notAfter)
-	notOffered := hybridGroupsNotOffered()
+	if negotiatesOnly(t, cert.serving, tls.X25519) {
+		t.Skip("this build's TLS client offers X25519, so a server offering only " +
+			"X25519 is scannable")
+	}
 
-	for _, id := range []tls.CurveID{
-		groupX25519MLKEM768, groupSecP256r1MLKEM768, groupSecP384r1MLKEM1024,
-	} {
+	host, port := startTLSServerWithConfig(t, &tls.Config{
+		Certificates:     []tls.Certificate{cert.serving},
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519},
+	})
+	msg := scanExpectingError(t, host, port).Error()
+
+	var leftOut []string
+	for _, id := range probedGroups {
+		if !negotiatesOnly(t, cert.serving, id) {
+			leftOut = append(leftOut, tlsGroups[id].name)
+		}
+	}
+	wantCommand := "-groups " + strings.Join(leftOut, ":")
+	if !strings.HasSuffix(msg, wantCommand) {
+		t.Errorf("this build cannot negotiate %v, so the error should end with an openssl "+
+			"command offering exactly those groups, %q, got %q", leftOut, wantCommand, msg)
+	}
+	if len(msg) > sanitize.MaxReportDetail {
+		t.Errorf("error is %d bytes, over the %d the CLI prints, so its end is cut off: %q",
+			len(msg), sanitize.MaxReportDetail, msg)
+	}
+}
+
+// TestGroupsNotOfferedMatchesAHandshake checks the groups the error names
+// against what crypto/tls does in this build: a probed group is listed as not
+// offered exactly when a client and a server that both allow only that group
+// cannot negotiate it.
+func TestGroupsNotOfferedMatchesAHandshake(t *testing.T) {
+	notBefore, notAfter := validFrom()
+	cert := issueLeaf(t, []string{"localhost"}, nil, notBefore, notAfter)
+	notOffered := groupsNotOffered()
+
+	for _, id := range probedGroups {
 		name := tlsGroups[id].name
 		listed := slices.Contains(notOffered, name)
 		negotiated := negotiatesOnly(t, cert.serving, id)

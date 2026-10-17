@@ -382,36 +382,43 @@ func (s *Scanner) noHandshakeError(ctx context.Context, host string, port int) e
 			"speak TLS or may accept nothing this scanner offers."
 	}
 
-	if groups := hybridGroupsNotOffered(); len(groups) > 0 {
+	if groups := groupsNotOffered(); len(groups) > 0 {
 		msg += fmt.Sprintf(
 			" This scanner does not offer the key exchange groups %s. Check for them "+
 				"with: openssl s_client -connect %s -groups %s",
-			strings.Join(groups, " and "), addr, strings.Join(groups, ":"))
+			joinWithAnd(groups), addr, strings.Join(groups, ":"))
 	}
 	return errors.New(msg)
 }
 
-// hybridGroupsNotOffered names the hybrid post-quantum groups this build's TLS
-// client leaves out of its ClientHello even when they are requested. A group is
-// left out when the Go toolchain predates it, and also when the toolchain
-// implements it but keeps it disabled for this module's declared Go version
-// (GODEBUG tlssecpmlkem). The name a CurveID renders as shows only the first
-// case, so this has crypto/tls write a ClientHello and reads the groups in it.
-//
-// It returns nil when every hybrid group is offered and when no ClientHello
-// could be read, so a caller never names a group it did not observe missing.
-var hybridGroupsNotOffered = sync.OnceValue(func() []string {
-	hybrids := []tls.CurveID{groupX25519MLKEM768, groupSecP256r1MLKEM768, groupSecP384r1MLKEM1024}
+// joinWithAnd joins names as "a", "a and b", or "a, b and c".
+func joinWithAnd(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
 
-	// X25519 keeps the preference list non-empty after crypto/tls drops the
-	// groups it will not offer, so a ClientHello is always written.
-	offered, ok := clientHelloGroups(append(slices.Clone(hybrids), tls.X25519))
+// groupsNotOffered names the probed groups this build's TLS client leaves out
+// of its ClientHello even when they are requested, in probedGroups order. A
+// group is left out when the Go toolchain predates it, when the toolchain
+// implements it but keeps it disabled for this module's declared Go version
+// (GODEBUG tlssecpmlkem), and when FIPS 140-3 mode does not allow it
+// (GODEBUG fips140=on leaves out X25519). The name a CurveID renders as shows
+// only the first case, so this has crypto/tls write a ClientHello and reads the
+// groups in it.
+//
+// It returns nil when every probed group is offered and when no ClientHello
+// could be read, so a caller never names a group it did not observe missing.
+var groupsNotOffered = sync.OnceValue(func() []string {
+	// A ClientHello is written as long as one requested group is offered.
+	offered, ok := clientHelloGroups(slices.Clone(probedGroups))
 	if !ok {
 		return nil
 	}
 
 	var missing []string
-	for _, id := range hybrids {
+	for _, id := range probedGroups {
 		if !slices.Contains(offered, id) {
 			missing = append(missing, tlsGroups[id].name)
 		}
@@ -565,14 +572,27 @@ func toolchainSupportsGroup(id tls.CurveID) bool {
 	return !strings.HasPrefix(id.String(), "CurveID(")
 }
 
-// buildOffersGroup reports whether this build's TLS client puts a group in its
-// ClientHello when asked to. Naming a group is not enough: Go 1.26 names
+// buildOffersGroup reports whether this build's TLS client puts a probed group
+// in its ClientHello when asked to. Naming a group is not enough: Go 1.26 names
 // SecP256r1MLKEM768 and SecP384r1MLKEM1024 but leaves them out for a module that
-// declares go 1.25 (GODEBUG tlssecpmlkem=0), so every probe of them failed and a
-// server offering one was reported as not supporting it, with no coverage note.
-// hybridGroupsNotOffered reads a real ClientHello for that.
+// declares go 1.25 (GODEBUG tlssecpmlkem=0), and leaves X25519 out with
+// GODEBUG=fips140=on, so every probe of such a group failed and a server
+// offering it was reported as not supporting it, with no coverage note naming
+// it. groupsNotOffered reads a real ClientHello for that.
 func buildOffersGroup(id tls.CurveID) bool {
-	return toolchainSupportsGroup(id) && !slices.Contains(hybridGroupsNotOffered(), tlsGroups[id].name)
+	return toolchainSupportsGroup(id) && !slices.Contains(groupsNotOffered(), tlsGroups[id].name)
+}
+
+// probedGroups are the key exchange groups probeKeyExchangeGroups asks the
+// server about, one handshake per group.
+var probedGroups = []tls.CurveID{
+	groupX25519MLKEM768,
+	groupSecP256r1MLKEM768,
+	groupSecP384r1MLKEM1024,
+	tls.X25519,
+	tls.CurveP256,
+	tls.CurveP384,
+	tls.CurveP521,
 }
 
 // probeKeyExchangeGroups determines which key exchange groups the server
@@ -586,15 +606,7 @@ func buildOffersGroup(id tls.CurveID) bool {
 func (s *Scanner) probeKeyExchangeGroups(ctx context.Context, host string, port int) (
 	supported []types.KeyExchange, skipped []string) {
 
-	candidates := []tls.CurveID{
-		groupX25519MLKEM768,
-		groupSecP256r1MLKEM768,
-		groupSecP384r1MLKEM1024,
-		tls.X25519,
-		tls.CurveP256,
-		tls.CurveP384,
-		tls.CurveP521,
-	}
+	candidates := probedGroups
 
 	type probeResult struct {
 		ke      *types.KeyExchange

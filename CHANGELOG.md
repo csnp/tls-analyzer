@@ -43,6 +43,17 @@ field out.
 
 ### Fixed
 
+- Run with `GODEBUG=fips140=on`, the scanner now lists `X25519` as a key
+  exchange group not probed instead of reporting it unsupported. In that mode
+  Go's TLS client leaves `X25519` out of every ClientHello, and the scanner
+  checked only the three hybrid groups for that, so the `X25519` probe could
+  only fail. Every probed group is now checked. Measured with a Go 1.26.3 build
+  against a server offering `X25519MLKEM768` and `X25519`, the scan coverage
+  note now names `X25519` next to `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`,
+  and the grade is the same as before. Against a server offering only `X25519`
+  the scan still exits 1, and its error now names `X25519` among the groups this
+  scanner does not offer and in the `openssl s_client -groups` command it
+  prints. Without the setting, both scans report what they did before.
 - The policy result now appears in every output format, not only in text and
   JSON. A scan with `--policy` or `--policy-file` exited 2 with "policy not
   satisfied", and the SARIF, HTML or CBOM file it wrote did not name the
