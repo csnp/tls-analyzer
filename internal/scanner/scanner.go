@@ -244,8 +244,10 @@ func (s *Scanner) Scan(ctx context.Context, target string) (*types.ScanResult, e
 	// certificate verdict is about that other name. Both appear in the report,
 	// but only together, so state the split rather than leaving a reader to
 	// notice that "Target: example.com" and "valid for cloudflare.com" are not
-	// the same claim.
-	if s.config.SNI != "" && !strings.EqualFold(s.config.SNI, host) {
+	// the same claim. The two are compared as the name check reads them,
+	// without an IPv6 zone, so --sni naming the target's address is not a split
+	// when only one of them carries a zone.
+	if s.config.SNI != "" && !strings.EqualFold(withoutZone(s.config.SNI), withoutZone(host)) {
 		// Both values are untrusted: --sni is typed at the command line and the
 		// target may come from a --targets file someone else wrote. The reporter
 		// sanitises every warning, which is what stops an escape sequence here
@@ -859,7 +861,16 @@ func (s *Scanner) getSNI(host string) string {
 // "tlsanalyzer wrong.host.badssl.com" and
 // "tlsanalyzer example.com --sni cloudflare.com" were reported as valid
 // certificates and awarded 25 of 25, while every browser rejects them.
+//
+// An IPv6 zone is removed from the name first, so fe80::1%lo0 is checked, and
+// recorded, as fe80::1. The zone names an interface of the scanning host: a
+// link-local address cannot be reached without it, but it is not part of the
+// address and no certificate can carry it. VerifyHostname does not remove it:
+// handed the zoned text, it reads a DNS name, so before the zone was removed
+// here a certificate whose only SAN was the scanned address was reported as
+// not valid for it, scored 0 of 25 and raised CERT_NAME_MISMATCH.
 func verifyCertificateName(leaf *x509.Certificate, parsed *types.Certificate, requestedName string) {
+	requestedName = withoutZone(requestedName)
 	parsed.RequestedName = requestedName
 
 	if requestedName == "" {
@@ -875,6 +886,26 @@ func verifyCertificateName(leaf *x509.Certificate, parsed *types.Certificate, re
 	}
 
 	parsed.NameMatch = types.CheckPassed
+}
+
+// withoutZone returns name without its zone when name is an IPv6 address with
+// a zone, bare or in the brackets VerifyHostname accepts around an address, and
+// any other name unchanged. Only --sni can supply the brackets, because
+// CheckTarget removes them from a target.
+func withoutZone(name string) string {
+	addr := name
+	bracketed := len(name) >= 3 && name[0] == '[' && name[len(name)-1] == ']'
+	if bracketed {
+		addr = name[1 : len(name)-1]
+	}
+	if ip, err := netip.ParseAddr(addr); err != nil || ip.Zone() == "" {
+		return name
+	}
+	addr = addr[:strings.IndexByte(addr, '%')]
+	if bracketed {
+		return "[" + addr + "]"
+	}
+	return addr
 }
 
 // verifyCertificateChain records whether the presented chain builds to a root

@@ -179,7 +179,9 @@ type Certificate struct {
 	Fingerprints Fingerprints `json:"fingerprints"`
 
 	// RequestedName is the name that was asked of the server, which is the
-	// --sni value when one was given and the target host otherwise. It is the
+	// --sni value when one was given and the target host otherwise, without an
+	// IPv6 zone: fe80::1%lo0 is recorded as fe80::1, since the zone names an
+	// interface of the scanning host and no certificate can carry it. It is the
 	// name NameMatch is a verdict about.
 	RequestedName string `json:"requestedName,omitempty"`
 

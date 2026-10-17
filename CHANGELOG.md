@@ -202,6 +202,19 @@ field out.
   and failed at once, as on Ubuntu in CI. The test now writes the target from
   the address and interface it bound to, as a user does, and takes only the
   port from the listener.
+- **The certificate name check removes the IPv6 zone from the name first**, so
+  a zone-scoped target such as `[fe80::1%lo0]:8443` is checked against the
+  certificate's IP SANs as `fe80::1`. The check was given the name with its
+  zone and read it as a DNS name, so the IP SANs were never consulted. Against
+  a local server on `::1` whose certificate's only SAN is `::1`, the target
+  `[::1%lo0]:<port>` reported `nameMatch` `failed` with "certificate is not
+  valid for any names", scored the certificate 0 of 25 and raised
+  `CERT_NAME_MISMATCH`; the check now passes. A zone in `--sni` is removed the
+  same way, `requestedName` gives the name without it, and the report still
+  names the host with its zone. The warning that `--sni` asked for a different
+  name than the target compares the two without their zones, so `--sni ::1`
+  with the target `[::1%lo0]:<port>`, or `--sni ::1%lo0` with `[::1]:<port>`,
+  no longer gives it.
 
 ## [0.4.1] - 2026-08-05
 
