@@ -231,6 +231,9 @@ field out.
   and now names `[::1]:1`. A zone-scoped address keeps its brackets the same
   way: `[fe80::1%lo0]:9` was written `fe80::1%lo0:9`. `127.0.0.1:1` and
   `localhost:1` are written as before.
+- **The README header no longer shows the Go Report Card badge.** goreportcard.com
+  has retired its service, and the badge rendered "go report: retired" instead
+  of a grade. The CI, Go Reference and License badges remain.
 
 ## [0.4.1] - 2026-08-05
 
