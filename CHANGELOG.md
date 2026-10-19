@@ -366,6 +366,23 @@ field out.
   prints `TLS 1.0      ! Supported (Deprecated)` and
   `legend: ✓ met, ◐ partial, ○ in progress, ✗ not met, - not yet required`.
   The words and colours are unchanged.
+- **The CI lint job pins golangci-lint v2.12.2 and drops `continue-on-error`.**
+  In the CI run for 876b7d0, the job ran `golangci/golangci-lint-action@v4`
+  with `version: latest`, which installed golangci-lint v1.64.8. That binary
+  stopped on this module with "the Go language version (go1.24) used to build
+  golangci-lint is lower than the targeted Go version (1.25)" and exit code 3,
+  and `continue-on-error: true` reported the step as successful, so the job was
+  green without linting anything. The step now runs golangci-lint-action
+  v9.3.0, pinned to its commit, with `version: v2.12.2`, whose linux-amd64
+  release binary is built with go1.26.2. golangci-lint v2.12.2 reports
+  `0 issues.` on this tree, and `1 issues` with exit code 1 on a copy of it with
+  one unchecked error added; the action at that commit fails the step when
+  golangci-lint exits with a code other than 0.
+  `cmd/tlsanalyzer/ci_lint_job_test.go` fails when no CI step uses the action,
+  or when that step sets `continue-on-error: true`, does not ask for an exact
+  golangci-lint v2 release, or names the action other than by a full commit sha
+  beside a comment naming release v7.0.0 or later. v7.0.0 added golangci-lint v2
+  support.
 
 ## [0.4.1] - 2026-08-05
 

@@ -71,9 +71,14 @@ jobs:
         with:
           go-version: '1.25'
 
+      # In the CI run for 876b7d0, `version: latest` under golangci-lint-action
+      # v4 installed golangci-lint v1.64.8, which stopped on this go 1.25 module
+      # with exit code 3, and continue-on-error reported the step as successful,
+      # so the job was green without linting. The action and golangci-lint are
+      # now pinned and the step has no continue-on-error;
+      # cmd/tlsanalyzer/ci_lint_job_test.go checks all three.
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v4
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: latest
+          version: v2.12.2
           args: --timeout=5m
-        continue-on-error: true
