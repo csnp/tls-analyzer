@@ -374,6 +374,20 @@ field out.
   `./tlsanalyzer version`. Building from source comes second and runs the
   binary where it was built, without `sudo`. `docs/install.md` names the
   archive for each platform.
+- **A zone-scoped IPv6 target passes the certificate name check when the
+  certificate's IP SANs cover its address.** The check was given the target
+  with its zone, and Go's `VerifyHostname` does not remove one, so it did not
+  read `::1%lo0` as an IP address and never consulted the IP SANs. Against a
+  local server on `::1` whose certificate's only SAN is `::1`,
+  `tlsanalyzer '[::1%lo0]:<port>' --format json` reported `requestedName`
+  `::1%lo0` and `nameMatch` `failed`, with "x509: certificate is not valid for
+  any names, but wanted to match ::1%lo0", and raised `CERT_NAME_MISMATCH`. It
+  now reports `requestedName` `::1` and `nameMatch` `passed`, raises no
+  `CERT_NAME_MISMATCH`, and keeps the zone in `host`. The zone is removed from
+  `--sni` the same way: against that server, the target `[::1]:<port>` with
+  `--sni '::1%lo0'` is now checked as `::1`, and with `--sni '[::1%lo0]'` as
+  `[::1]`, and both pass where both failed. Only a zone on an IPv6 address is
+  removed.
 
 ## [0.4.1] - 2026-08-05
 

@@ -1007,7 +1007,15 @@ func (s *Scanner) getSNI(host string) string {
 // "tlsanalyzer wrong.host.badssl.com" and
 // "tlsanalyzer example.com --sni cloudflare.com" were reported as valid
 // certificates and awarded 25 of 25, while every browser rejects them.
+//
+// An IPv6 zone is removed from the name first, so fe80::1%lo0 is checked, and
+// recorded, as fe80::1. The zone names an interface of the scanning host, not
+// part of the address, and no certificate can carry it. VerifyHostname does
+// not remove it: given the zoned text it reads no IP address, and compares the
+// text with the DNS names without consulting the IP SANs. crypto/tls removes
+// the zone before it decides whether to send SNI.
 func verifyCertificateName(leaf *x509.Certificate, parsed *types.Certificate, requestedName string) {
+	requestedName = withoutZone(requestedName)
 	parsed.RequestedName = requestedName
 
 	if requestedName == "" {
@@ -1023,6 +1031,28 @@ func verifyCertificateName(leaf *x509.Certificate, parsed *types.Certificate, re
 	}
 
 	parsed.NameMatch = types.CheckPassed
+}
+
+// withoutZone returns name without its zone when name is an IPv6 address with
+// a zone, bare or in the brackets VerifyHostname accepts around an address,
+// and returns any other name unchanged. A target reaches here without
+// brackets, since CheckTarget removes them; --sni can carry them.
+func withoutZone(name string) string {
+	addr := name
+	bracketed := len(name) >= 2 && name[0] == '[' && name[len(name)-1] == ']'
+	if bracketed {
+		addr = name[1 : len(name)-1]
+	}
+	if ip, err := netip.ParseAddr(addr); err != nil || ip.Zone() == "" {
+		return name
+	}
+	// netip reads the zone as everything after the first %, so cutting there
+	// keeps the address as it was written.
+	addr, _, _ = strings.Cut(addr, "%")
+	if bracketed {
+		return "[" + addr + "]"
+	}
+	return addr
 }
 
 // verifyCertificateChain records whether the presented chain builds to a root

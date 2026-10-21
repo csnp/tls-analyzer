@@ -22,7 +22,10 @@ separately, whatever their outcome including when they did not run:
 
 - **Name check.** The certificate has to be valid for the name that was actually
   requested, which is the `--sni` value when one is given and the target
-  otherwise. When the two differ, the report says which name was verified.
+  otherwise. When the two differ, the report says which name was verified. An
+  IPv6 zone, such as `%lo0` in `[fe80::1%lo0]:8443`, is removed from the name
+  first, since it names an interface of the scanning machine and no certificate
+  can carry it, so `fe80::1` is checked against the certificate's IP SANs.
 - **Chain trust.** The presented chain has to build to a root the scanning
   machine trusts, for server authentication. The question it answers is whether a
   client on this machine would accept the chain, so the verdict is
