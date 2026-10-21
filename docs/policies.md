@@ -421,7 +421,10 @@ pipeline directly:
 Exit code 2 also covers an evaluation that skipped a rule, because a verdict
 that skipped rules has established compliance with the part of the policy that
 ran and not with the policy. The report lists any such rule under
-"Not evaluated".
+"Not evaluated". In `--format json`, such an evaluation has `complete` and
+`compliant` both `false`, its `status` reads `compliance not established`, or
+`non-compliant` if a rule that was evaluated failed, and its `score` covers only
+the rules that were evaluated.
 
 ```bash
 # Fails the job when the policy is not satisfied

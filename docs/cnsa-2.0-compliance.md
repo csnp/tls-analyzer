@@ -203,10 +203,21 @@ jobs:
 
       - name: Check CNSA 2.0 Compliance
         run: |
-          tlsanalyzer api.example.com --policy cnsa-2.0-2027 --format json | \
-            jq -e '.policyResult.compliant == true' || \
-            echo "::warning::CNSA 2.0 compliance check failed"
+          set -o pipefail
+          STATUS=0
+          tlsanalyzer api.example.com --policy cnsa-2.0-2027 --format json |
+            jq -c '.policyResult | {status, score, complete}' || STATUS=$?
+          if [ "$STATUS" -ne 0 ]; then
+            echo "::warning::CNSA 2.0 policy check failed with exit status $STATUS"
+          fi
 ```
+
+The warning follows the exit status, which is 0 only when the policy was fully
+evaluated and satisfied. `set -o pipefail` keeps that status: without it, the
+pipeline's exit status is `jq`'s. When `complete` is `false`, at least one rule
+was not evaluated, `status` reads `compliance not established` unless a rule
+that was evaluated failed, and `score` covers only the rules that were
+evaluated.
 
 ## References
 

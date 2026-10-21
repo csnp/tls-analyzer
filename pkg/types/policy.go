@@ -150,16 +150,39 @@ type SkippedPolicyRule struct {
 	Reason string `json:"reason"`
 }
 
+// The three verdicts a policy evaluation can reach, in the words
+// PolicyResult.Status and every report format carry.
+const (
+	PolicyStatusCompliant      = "compliant"
+	PolicyStatusNonCompliant   = "non-compliant"
+	PolicyStatusNotEstablished = "compliance not established"
+)
+
 // PolicyResult contains the results of policy evaluation.
 type PolicyResult struct {
 	PolicyName string `json:"policyName"`
-	Compliant  bool   `json:"compliant"`
-	Score      int    `json:"score"`
 
-	// Complete is false when at least one rule was skipped, which makes both
-	// Compliant and Score answers about a smaller set of rules than the policy
-	// defines. Score is computed by deducting from 100, so a skipped rule can
-	// only raise it, and declining a check must never read as an improvement.
+	// Compliant is true only when no rule failed and none was skipped, which is
+	// to say only when Complete is true as well. A skipped rule makes it false
+	// just as a violation does, so a reader testing it for true and a reader
+	// testing it for false both stop. It used to be set from the violations
+	// alone, and an evaluation whose only rule was skipped wrote
+	// "compliant": true beside "complete": false while the exit status said
+	// compliance was not established.
+	Compliant bool `json:"compliant"`
+
+	// Status names which of the three verdicts this is, because Compliant false
+	// does not say whether a rule failed or a rule was not evaluated. It is one
+	// of the PolicyStatus values, set from VerdictStatus.
+	Status string `json:"status"`
+
+	Score int `json:"score"`
+
+	// Complete is false when at least one rule was skipped, which makes Score an
+	// answer about a smaller set of rules than the policy defines and keeps
+	// Compliant false. Score is computed by deducting from 100, so a skipped rule
+	// can only raise it, and declining a check must never read as an
+	// improvement.
 	//
 	// The zero value is the cautious one: a PolicyResult that nothing filled in
 	// does not claim to be a complete evaluation.
@@ -175,6 +198,31 @@ type PolicyResult struct {
 
 	Violations []PolicyViolation `json:"violations"`
 	Warnings   []PolicyViolation `json:"warnings"`
+}
+
+// VerdictStatus is the verdict this evaluation supports, as one of the three
+// PolicyStatus values. The evaluator sets Status from it, and the text report,
+// the HTML page, SARIF, CBOM and the exit status apply it, so no two of them can
+// head the same evaluation differently.
+//
+// It is worked out from what the evaluation found rather than read from Status,
+// so a result that nothing filled in, or one decoded from a report written
+// before Status existed, gets the verdict a fresh evaluation would. A violation
+// is a failure even when other rules were skipped. With no violation, an
+// incomplete evaluation has not established compliance whatever Compliant says,
+// because reports written before Compliant took skipped rules into account carry
+// true there. Compliant false on a complete evaluation with no violation listed
+// stays a failure rather than being promoted to a pass.
+func (pr *PolicyResult) VerdictStatus() string {
+	switch {
+	case len(pr.Violations) > 0:
+		return PolicyStatusNonCompliant
+	case !pr.Complete:
+		return PolicyStatusNotEstablished
+	case !pr.Compliant:
+		return PolicyStatusNonCompliant
+	}
+	return PolicyStatusCompliant
 }
 
 // DefaultPolicies contains built-in policies.

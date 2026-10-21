@@ -102,12 +102,20 @@ func policyOutcome(results []*types.ScanResult) error {
 		// resolved; the asymmetry is closed on the argument that a print site's
 		// safety should not rest on a property of the resolver.
 		target := sanitize.ForReport(result.Target, sanitize.MaxReportDetail)
-		if !result.PolicyResult.Compliant {
-			failed = append(failed, target)
-		} else if !result.PolicyResult.Complete {
-			// A compliant verdict that skipped rules has not established
-			// compliance with the policy, only with the part of it that ran.
+
+		// By the status every report format shows rather than by Compliant,
+		// which is false for a skipped rule as well as for a failed one. Read
+		// alone, it would tell an operator the policy was not satisfied when no
+		// rule had failed.
+		switch result.PolicyResult.VerdictStatus() {
+		case types.PolicyStatusCompliant:
+		case types.PolicyStatusNotEstablished:
+			// No rule failed, and a verdict that skipped rules has not
+			// established compliance with the policy, only with the part of it
+			// that ran.
 			incomplete = append(incomplete, target)
+		default:
+			failed = append(failed, target)
 		}
 	}
 

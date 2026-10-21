@@ -118,9 +118,8 @@ func (r *CBOMReporter) generateCBOM(result *types.ScanResult) types.CryptoBOM {
 
 // policyProperties records a policy verdict as CycloneDX metadata properties.
 //
-// The status is carried in words as well as in the two flags, because an
-// evaluation that skipped rules has compliant true and complete false, and only
-// the pair together says that compliance was not established.
+// The status is carried in words as well as in the two flags, because compliant
+// false does not say whether a rule failed or a rule was not evaluated.
 func policyProperties(pr *types.PolicyResult) []types.CBOMProperty {
 	violations := make([]string, 0, len(pr.Violations))
 	for _, v := range pr.Violations {
@@ -135,7 +134,7 @@ func policyProperties(pr *types.PolicyResult) []types.CBOMProperty {
 	props := []types.CBOMProperty{
 		{Name: "qramm:policyName", Value: pr.PolicyName},
 		{Name: "qramm:policyStatus", Value: policyStatusWord(pr)},
-		{Name: "qramm:policyCompliant", Value: strconv.FormatBool(pr.Compliant)},
+		{Name: "qramm:policyCompliant", Value: strconv.FormatBool(policyCompliant(pr))},
 		{Name: "qramm:policyComplete", Value: strconv.FormatBool(pr.Complete)},
 		{Name: "qramm:policyScore", Value: strconv.Itoa(pr.Score)},
 		{Name: "qramm:policyViolations", Value: described},

@@ -1005,13 +1005,18 @@ func (e *PolicyEvaluator) Evaluate(result *types.ScanResult, policy *types.Polic
 	// Evaluate quantum rules
 	e.evaluateQuantum(result, &policy.Rules.Quantum, pr)
 
-	// Set compliant flag
-	pr.Compliant = len(pr.Violations) == 0
-
 	// A verdict that skipped rules is about a smaller set than the policy
 	// defines, so it is not comparable with a full evaluation in either
 	// direction.
 	pr.Complete = len(pr.SkippedRules) == 0
+
+	// Compliant only when no rule failed and none was skipped. Setting it from
+	// the violations alone wrote "compliant": true for a policy whose only rule
+	// was skipped, beside "complete": false and an exit status saying compliance
+	// was not established. Status says whether a failed rule or a skipped one
+	// kept it false.
+	pr.Compliant = len(pr.Violations) == 0 && pr.Complete
+	pr.Status = pr.VerdictStatus()
 
 	// Calculate score
 	pr.Score = e.calculateScore(pr, policy)

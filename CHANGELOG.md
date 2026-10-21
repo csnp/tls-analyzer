@@ -374,6 +374,28 @@ field out.
   `./tlsanalyzer version`. Building from source comes second and runs the
   binary where it was built, without `sudo`. `docs/install.md` names the
   archive for each platform.
+- **`compliant` is `false` when a policy rule was not evaluated, and `status`
+  names the verdict.** In `--format json`, `policyResult.compliant` was set
+  from the violations alone, so
+  `tlsanalyzer example.com --policy-file ct.yaml --format json`, with a policy
+  whose only rule is `certificate.requireCt`, which this scanner cannot
+  evaluate, wrote `"compliant": true` beside `"complete": false` and exited 2.
+  It now writes `"compliant": false` and, next to it,
+  `"status": "compliance not established"`. `compliant` is `true` only when no
+  rule failed and `complete` is `true`, and `status` is `compliant`,
+  `non-compliant` or `compliance not established`, the words SARIF and CBOM
+  already carried. The `compliant` flag in SARIF's `properties.policy` and
+  CBOM's `qramm:policyCompliant` now follows the same rule; both said `true` for
+  that scan. `--skip-quantum` with a policy that sets `quantum.minQuantumScore`
+  gave the same `"compliant": true` and now gives the same `false`. The exit
+  code and its message are unchanged, and a policy example.com fully satisfies
+  still gives `"compliant": true`, `"complete": true` and exit 0. In
+  `pkg/types`, `PolicyResult` gains `Status` and `VerdictStatus()`. The CI
+  examples in `docs/ci-cd-integration.md` (GitHub Actions, GitLab and Jenkins)
+  and the weekly example in `docs/cnsa-2.0-compliance.md` now decide by the
+  exit status, with `set -o pipefail`, and print `status`. Those two documents
+  and `docs/policies.md` say that `score` covers only the rules that were
+  evaluated when `complete` is `false`.
 
 ## [0.4.1] - 2026-08-05
 

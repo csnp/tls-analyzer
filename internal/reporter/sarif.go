@@ -158,7 +158,7 @@ func (r *SARIFReporter) Report(w io.Writer, result *types.ScanResult) error {
 			properties = &sarifRunProperties{Policy: &sarifPolicyVerdict{
 				Name:         pr.PolicyName,
 				Status:       policyStatusWord(pr),
-				Compliant:    pr.Compliant,
+				Compliant:    policyCompliant(pr),
 				Complete:     pr.Complete,
 				Score:        pr.Score,
 				SkippedRules: skippedRuleNames(pr),

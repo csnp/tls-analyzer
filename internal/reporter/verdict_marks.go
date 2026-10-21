@@ -130,40 +130,39 @@ func certificateQuantum(cert *types.Certificate) mark {
 	return mark{"✗", "Quantum Vulnerable", toneBad}
 }
 
-// Policy status words, as the machine-readable formats carry them.
-const (
-	policyStatusCompliant      = "compliant"
-	policyStatusNonCompliant   = "non-compliant"
-	policyStatusNotEstablished = "compliance not established"
-)
-
 // policyStatus is the headline verdict of a policy evaluation as the text
-// report and the HTML page show it.
+// report and the HTML page show it, decided by PolicyResult.VerdictStatus.
 //
 // An evaluation that skipped rules and found no violation has not established
 // compliance, only that the part of the policy that ran was satisfied, so
 // policyStatus never heads it COMPLIANT and never gives it a pass mark. A
 // violation found before a rule was skipped is still a violation, so that case
 // is NON-COMPLIANT and policyIncompleteNote says the rest was not established.
+//
+// Compliant alone cannot tell those two apart, because it is false for both,
+// and deciding NON-COMPLIANT from it would tell an operator a rule failed when
+// none had.
 func policyStatus(pr *types.PolicyResult) mark {
-	switch {
-	case !pr.Compliant:
-		return mark{"✗", "NON-COMPLIANT", toneBad}
-	case !pr.Complete:
+	switch pr.VerdictStatus() {
+	case types.PolicyStatusCompliant:
+		return mark{"✓", "COMPLIANT", toneGood}
+	case types.PolicyStatusNotEstablished:
 		return mark{"?", "COMPLIANCE NOT ESTABLISHED", toneWarn}
 	}
-	return mark{"✓", "COMPLIANT", toneGood}
+	return mark{"✗", "NON-COMPLIANT", toneBad}
 }
 
-// policyStatusWord is policyStatus in the lower-case form SARIF and CBOM carry.
+// policyStatusWord is policyStatus in the lower-case form SARIF and CBOM carry,
+// the words the status field in JSON holds.
 func policyStatusWord(pr *types.PolicyResult) string {
-	switch {
-	case !pr.Compliant:
-		return policyStatusNonCompliant
-	case !pr.Complete:
-		return policyStatusNotEstablished
-	}
-	return policyStatusCompliant
+	return pr.VerdictStatus()
+}
+
+// policyCompliant is the compliant flag as SARIF and CBOM carry it beside the
+// status word: true only for a compliant status, so the two cannot disagree in
+// one document whatever the result they were handed says.
+func policyCompliant(pr *types.PolicyResult) bool {
+	return pr.VerdictStatus() == types.PolicyStatusCompliant
 }
 
 // policyIncompleteNote explains an evaluation that skipped rules, and is empty

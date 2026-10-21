@@ -107,19 +107,32 @@ jobs:
 
       - name: Check Compliance
         run: |
-          RESULT=$(tlsanalyzer api.example.com --policy cnsa-2.0-2027 --format json)
-          COMPLIANT=$(echo $RESULT | jq -r '.policyResult.compliant')
-          SCORE=$(echo $RESULT | jq -r '.policyResult.score')
+          set -o pipefail
+          STATUS=0
+          tlsanalyzer api.example.com --policy cnsa-2.0-2027 --format json |
+            tee tls-policy.json |
+            jq -c '.policyResult | {status, score, complete}' || STATUS=$?
 
-          echo "Compliance: $COMPLIANT"
-          echo "Score: $SCORE/100"
-
-          if [ "$COMPLIANT" != "true" ]; then
-            echo "::error::Policy compliance check failed"
-            echo $RESULT | jq '.policyResult.violations[]'
-            exit 1
+          if [ "$STATUS" -ne 0 ]; then
+            echo "::error::TLS policy check failed with exit status $STATUS"
+            jq '.policyResult | .violations[]?, .skippedRules[]?' tls-policy.json
+            exit "$STATUS"
           fi
 ```
+
+The exit status decides, not a field read from the JSON: `tlsanalyzer` exits
+0 when the policy was fully evaluated and satisfied, 2 when the target did not
+satisfy it or it could not be fully evaluated, and 1 when the scan could not be
+completed. Without `set -o pipefail`, a pipeline's exit status is that of its
+last command, here `jq`, and the scanner's would be lost.
+
+`policyResult.status` is `compliant`, `non-compliant` or
+`compliance not established`, and `compliant` is `true` only for the first.
+`complete` is `false` when at least one rule was not evaluated, and
+`skippedRules` names each such rule and why. The status is then
+`compliance not established`, or `non-compliant` if a rule that was evaluated
+failed, and `score` covers only the rules that were evaluated, so it is not
+comparable with the score of a full evaluation.
 
 ### Batch Scanning Multiple Endpoints
 
@@ -212,14 +225,17 @@ tls_compliance_check:
     POLICY: cnsa-2.0-2027
   script:
     - go install github.com/csnp/qramm-tls-analyzer/cmd/tlsanalyzer@latest
+    - apt-get update -qq && apt-get install -y -qq jq
     - |
-      RESULT=$(tlsanalyzer $TARGET --policy $POLICY --format json)
-      echo $RESULT > compliance-report.json
-      COMPLIANT=$(echo $RESULT | jq -r '.policyResult.compliant')
-      if [ "$COMPLIANT" != "true" ]; then
-        echo "Policy compliance check failed"
-        echo $RESULT | jq '.policyResult.violations[]'
-        exit 1
+      set -o pipefail
+      STATUS=0
+      tlsanalyzer "$TARGET" --policy "$POLICY" --format json |
+        tee compliance-report.json |
+        jq -c '.policyResult | {status, score, complete}' || STATUS=$?
+      if [ "$STATUS" -ne 0 ]; then
+        echo "TLS policy check failed with exit status $STATUS"
+        jq '.policyResult | .violations[]?, .skippedRules[]?' compliance-report.json
+        exit "$STATUS"
       fi
   artifacts:
     paths:
@@ -256,13 +272,16 @@ pipeline {
         stage('Policy Check') {
             steps {
                 script {
-                    def result = sh(
-                        script: 'tlsanalyzer ${TARGET} --policy cnsa-2.0-2027 --format json',
-                        returnStdout: true
-                    )
-                    def json = readJSON text: result
-                    if (!json.policyResult.compliant) {
-                        error "TLS Policy compliance check failed"
+                    // returnStatus hands back the exit status instead of failing
+                    // the step, so the verdict is printed before the stage fails.
+                    def status = sh(returnStatus: true, script: '''#!/bin/bash
+                        set -o pipefail
+                        tlsanalyzer "$TARGET" --policy cnsa-2.0-2027 --format json |
+                          tee tls-policy.json |
+                          jq -c '.policyResult | {status, score, complete}'
+                    ''')
+                    if (status != 0) {
+                        error "TLS policy check failed with exit status ${status}"
                     }
                 }
             }
@@ -271,11 +290,16 @@ pipeline {
 
     post {
         always {
-            archiveArtifacts artifacts: 'tls-report.*'
+            archiveArtifacts artifacts: 'tls-report.*, tls-policy.json'
         }
     }
 }
 ```
+
+The policy check needs `bash` and `jq` on the agent. The script starts with
+`#!/bin/bash` because without it an `sh` step runs the script with the system
+`sh`, and on Debian 12, where that is dash, `set -o pipefail` fails with
+`Illegal option -o pipefail`.
 
 ## Azure DevOps
 
