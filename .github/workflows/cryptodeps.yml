@@ -1,0 +1,59 @@
+name: Quantum-vulnerable dependencies
+
+# Scans go.mod with the cryptodeps action on every pull request and every push
+# to main, and fails the job when a dependency uses quantum-vulnerable
+# cryptography. The action is pinned to the full commit sha of a release, with
+# the release tag beside it, and its version input names the same release, so
+# the action and the scanner it installs come from one tagged release.
+#
+# The job also scans test/fixtures/cryptodeps/vulnerable/go.mod, which requires
+# a module the scanner's database lists as quantum-vulnerable. That scan must
+# fail with exit code 1. When it does not, a finding in go.mod would not fail
+# the scan above either, and the last step fails the job.
+#
+# cmd/tlsanalyzer/cryptodeps_workflow_test.go holds this file to these rules.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  cryptodeps:
+    name: Quantum-vulnerable dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Scan go.mod for quantum-vulnerable dependencies
+        uses: csnp/cryptodeps@02ca7382dd1a703927b973adfd9aed9ff36b664c # v1.3.1
+        with:
+          path: go.mod
+          fail-on: vulnerable
+          version: v1.3.1
+
+      - name: Scan the vulnerable fixture, which must fail
+        id: control
+        continue-on-error: true
+        uses: csnp/cryptodeps@02ca7382dd1a703927b973adfd9aed9ff36b664c # v1.3.1
+        with:
+          path: test/fixtures/cryptodeps/vulnerable/go.mod
+          fail-on: vulnerable
+          version: v1.3.1
+
+      - name: Require the fixture scan to have failed with exit code 1
+        env:
+          CONTROL_OUTCOME: ${{ steps.control.outcome }}
+          CONTROL_EXIT_CODE: ${{ steps.control.outputs.exit-code }}
+        run: |
+          echo "Fixture scan: outcome $CONTROL_OUTCOME, exit code $CONTROL_EXIT_CODE"
+          if [ "$CONTROL_OUTCOME" != "failure" ] || [ "$CONTROL_EXIT_CODE" != "1" ]; then
+            echo "::error file=test/fixtures/cryptodeps/vulnerable/go.mod::The scan of this fixture did not fail with exit code 1, so a quantum-vulnerable dependency in go.mod would not fail the job either."
+            exit 1
+          fi
