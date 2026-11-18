@@ -281,7 +281,7 @@ field out.
   before, for example `https://localhost:8443` and `https://127.0.0.1:8443`.
 - **The README header no longer shows the Go Report Card badge.** goreportcard.com
   has retired its service, and the badge rendered "go report: retired" instead
-  of a grade. The CI, Go Reference and License badges remain.
+  of a grade. The CI and License badges remain.
 - **`tlsanalyzer --version` prints the version.** It answered `Error: unknown
   flag: --version`. `--version` and `-v` now print the same text as
   `tlsanalyzer version`.
@@ -397,6 +397,17 @@ field out.
   EOF; it now gives one after each alert value and after the server closes the
   connection. By default and with `GODEBUG=tlsmlkem=0` alone, the groups listed
   and named are unchanged.
+- **The README header no longer shows the Go Reference badge or the row of
+  section links, and says in one sentence what the tool does.** It opened with
+  a centred HTML title, a tagline, the CI, Go Reference and License badges, a
+  row of links to five sections of the page and to `CONTRIBUTING.md`, and a
+  paragraph of three sentences. It now opens with a Markdown title, the CI and
+  License badges, a Website link to https://qramm.org, a Docs link to the TLS
+  Analyzer guide at https://qramm.org/learn/tls-analyzer-guide.html, and one
+  sentence: the tool connects to a server, reads its TLS configuration and
+  reports how ready that configuration is for post-quantum cryptography. The
+  CI badge shows the `ci.yml` workflow of `csnp/tls-analyzer`, where it pointed
+  at `csnp/qramm-tls-analyzer`.
 
 ## [0.4.1] - 2026-08-05
 
