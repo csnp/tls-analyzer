@@ -1611,8 +1611,8 @@ func (e *PolicyEvaluator) evaluateQuantum(result *types.ScanResult, rules *types
 			pr.Violations = append(pr.Violations, types.PolicyViolation{
 				Rule:        "quantum.requireHybridKeyExchange",
 				Severity:    types.SeverityCritical,
-				Description: "Hybrid PQC key exchange required but not detected",
-				Expected:    "X25519MLKEM768 or similar hybrid",
+				Description: "Post-quantum key exchange required but not detected",
+				Expected:    "a hybrid or pure ML-KEM key exchange group",
 				Actual:      "Classical key exchange only",
 				Remediation: "Enable hybrid post-quantum key exchange on your server",
 			})

@@ -211,11 +211,13 @@ var CNSA2Milestones = []struct {
 	{
 		Name:        "TLS 1.3 Required",
 		Deadline:    time.Date(2030, 1, 2, 0, 0, 0, 0, time.UTC),
-		Description: "TLS 1.3 with PQC required for all systems",
+		Description: "TLS 1.3 required for all systems",
+		// Only what the check below measures: post-quantum key exchange is the
+		// subject of the New NSS Systems milestone, and listing it here as well
+		// printed "met" beside a requirement this check never looked at.
 		Requirements: []string{
-			"TLS 1.3 mandatory",
-			"Hybrid PQC key exchange required",
-			"RSA/ECDH no longer acceptable",
+			"TLS 1.3 supported",
+			"TLS 1.0 to 1.2 disabled",
 		},
 	},
 	{
