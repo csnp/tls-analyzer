@@ -36,6 +36,20 @@ connects to that address, looks nothing up, and still sends the host name as
 the SNI and names it in the report. `--sni` still sets the name sent. The flag
 takes one target, and an address with brackets or a port is refused.
 
+Verifying the certificate chain of such a scan makes no network request. With
+no root pool, Go hands verification on macOS and Windows to the operating
+system's verifier, which can fetch a missing issuer from the leaf's Authority
+Information Access URL, a URL the server chooses, outside `Dial`. On those
+systems a scan given `Dial` or `Addresses` now reports the chain as not
+verified (`chainTrust` `notPerformed`, with a scan warning) unless
+`Options.TrustRoots` gives a pool built from certificate data. On Linux, where
+Go's own verifier fetches nothing, the chain is verified as before. Each of
+`Addresses` gets its own `ConnectTimeout`, so an address that drops traffic no
+longer uses up the time of the next. A scan whose context is cancelled or
+expires returns an error instead of a result graded on the probes that
+finished. `ip` is the remote address of the scan's connections, which is a
+proxy's address when `Dial` connects through one.
+
 Each probe now connects through one function and completes its TLS handshake
 on that connection, where it used `tls.Dialer` or `tls.DialWithDialer`. The
 connect timeout still covers the connection and the handshake together, and
@@ -49,7 +63,12 @@ every address and refuses any other. They fail if the server accepts a
 connection the dial function did not make, if the scan looks a name up, or if
 a connection goes to an address that was not given. Each was observed to fail
 with one probe, or the no-handshake connection, dialling on its own, and with a
-lookup added before the scan. The `cmd/tlsanalyzer` tests hold the JSON report
+lookup added before the scan. Further tests fail if a pinned scan requests a
+URL from the certificate (observed on macOS with the system verifier), if a
+silent first address stops the second from being tried, if a scan stopped part
+way returns a result, if a zero address reaches the dial function, or if a
+pinned scan without a dial function sends any connection elsewhere. The
+`cmd/tlsanalyzer` tests hold the JSON report
 of a local server to the keys it had before the change, and check that
 `--connect-to` looks nothing up, keeps the host name, sends `--sni` when it is
 given, and refuses a value that is not one address.

@@ -321,9 +321,21 @@ func quantumGrade(ctx context.Context, host string, checked netip.Addr) (string,
 
 With `Options.Dial` or `Options.Addresses` set, the scan performs no name
 lookup and connects only through `Dial`, or to `Addresses` when `Dial` is not
-set. With neither, it looks the host name up as the command does. From the
-command line, `--connect-to <ip>` connects to one address and keeps the host
-name for the SNI and the report.
+set. With neither, it looks the host name up as the command does. Each address
+gets its own `ConnectTimeout`, so an address that does not answer does not stop
+the next one from being tried. From the command line, `--connect-to <ip>`
+connects to one address and keeps the host name for the SNI and the report.
+
+Verifying the certificate chain of such a scan makes no network request either.
+On Linux that needs nothing: Go's verifier never fetches. On macOS and Windows,
+Go verifies against the system trust store with the operating system's
+verifier, which can fetch missing certificates over the network, so the chain
+is not verified and `certificate.chainTrust` is `notPerformed`, unless you set
+`Options.TrustRoots` to a pool built from certificate data.
+
+`ip` in the result is the remote address of the connections, as the connection
+reports it. When `Dial` goes through a proxy, it is the proxy's address. A scan
+whose context is cancelled or expires returns an error, never a partial result.
 
 ## Documentation
 

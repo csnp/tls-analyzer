@@ -81,6 +81,12 @@ tlsanalyzer example.com --connect-to 192.0.2.10 --format json
 It takes one target, so it is refused when more than one target is given.
 `--sni` still sets the name sent, as without `--connect-to`.
 
+With `--connect-to`, the scan makes no network request other than its
+connections to that address. On macOS and Windows, verifying the certificate
+chain against the system trust store can fetch certificates over the network,
+so there the chain is not verified, `chainTrust` is `notPerformed`, and a scan
+warning says so. On Linux the chain is verified as without `--connect-to`.
+
 ## Output formats
 
 Other formats: `--format json` for automation, `--format cbom` for [CycloneDX CBOM](https://cyclonedx.org/capabilities/cbom/), `--format html` for shareable reports, `--format sarif` for GitHub Security.

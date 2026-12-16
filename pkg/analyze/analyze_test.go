@@ -2,6 +2,7 @@ package analyze_test
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"log"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -289,10 +291,27 @@ func TestARefusingDialFunctionMeasuresNothing(t *testing.T) {
 // tlsanalyzer --connect-to does.
 func TestAPinnedAddressNeedsNoLookup(t *testing.T) {
 	lookups := installNoLookup(t)
-	listener, port := newServer(t)
+	systemLookups := watchSystemResolver(t)
 
+	// How many connections one scan of this server makes, counted at a dial
+	// function, so a probe that skips Addresses shows as a connection missing
+	// at the server below.
+	probe, probePort := newServer(t)
+	recorder := &dialRecorder{allowed: net.JoinHostPort("127.0.0.1", strconv.Itoa(probePort))}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if _, err := analyze.Scan(ctx, "localhost", probePort, analyze.Options{
+		Dial: recorder.dial, Addresses: []netip.Addr{netip.MustParseAddr("127.0.0.1")},
+	}); err != nil {
+		t.Fatalf("counting scan failed: %v", err)
+	}
+	_, expected, _ := recorder.counts()
+	if accepted := waitForAccepted(probe, int64(expected)); accepted != int64(expected) {
+		t.Fatalf("the counting scan's server accepted %d connections, the dial function made %d",
+			accepted, expected)
+	}
+
+	listener, port := newServer(t)
 	const name = "pinned-address.invalid"
 	result, err := analyze.Scan(ctx, name, port, analyze.Options{
 		Addresses: []netip.Addr{netip.MustParseAddr("127.0.0.1")},
@@ -303,8 +322,13 @@ func TestAPinnedAddressNeedsNoLookup(t *testing.T) {
 	if names := lookups(); len(names) > 0 {
 		t.Errorf("the scan looked up %d names with an address given", len(names))
 	}
-	if listener.accepted.Load() == 0 {
-		t.Error("the server at the pinned address accepted no connection")
+	if n := systemLookups(); n > 0 {
+		t.Errorf("a connection looked %s up through the system resolver %d times, so it "+
+			"did not go to the address given", name, n)
+	}
+	if accepted := waitForAccepted(listener, int64(expected)); accepted != int64(expected) {
+		t.Errorf("the server at the pinned address accepted %d connections, where a scan "+
+			"makes %d, so %d went somewhere else", accepted, expected, int64(expected)-accepted)
 	}
 	if want := net.JoinHostPort(name, strconv.Itoa(port)); result.Target != want {
 		t.Errorf("target is %q, want %q", result.Target, want)
@@ -314,6 +338,112 @@ func TestAPinnedAddressNeedsNoLookup(t *testing.T) {
 	}
 	if result.Certificate == nil || result.Certificate.RequestedName != name {
 		t.Error("the host name was not sent as the server name")
+	}
+}
+
+// watchSystemResolver replaces net.DefaultResolver, which a net.Dialer uses to
+// look up a host name, with Go's resolver sending its queries to a function
+// that counts them and answers none. It returns the count.
+func watchSystemResolver(t *testing.T) func() int64 {
+	t.Helper()
+	var queries atomic.Int64
+	previous := net.DefaultResolver
+	net.DefaultResolver = &net.Resolver{
+		PreferGo: true,
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			queries.Add(1)
+			return nil, errors.New("the test resolver answers no queries")
+		},
+	}
+	t.Cleanup(func() { net.DefaultResolver = previous })
+	return queries.Load
+}
+
+// TestASilentFirstAddressDoesNotStopTheSecond gives two addresses, the first of
+// which never answers. Each address has its own ConnectTimeout, so the second
+// is tried and measured. With one deadline over both, the first used it up and
+// the scan measured nothing.
+func TestASilentFirstAddressDoesNotStopTheSecond(t *testing.T) {
+	installNoLookup(t)
+	listener, port := newServer(t)
+	silent := net.JoinHostPort("192.0.2.1", strconv.Itoa(port))
+	working := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+
+	var silentAttempts atomic.Int64
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	result, err := analyze.Scan(ctx, "localhost", port, analyze.Options{
+		Addresses: []netip.Addr{
+			netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("127.0.0.1"),
+		},
+		ConnectTimeout: 300 * time.Millisecond,
+		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			switch address {
+			case silent:
+				// An address that drops traffic: the attempt ends only when its
+				// context does.
+				silentAttempts.Add(1)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			case working:
+				return (&net.Dialer{}).DialContext(ctx, network, address)
+			}
+			t.Errorf("dial asked for %s", address)
+			return nil, errors.New("refused")
+		},
+	})
+	if err != nil {
+		t.Fatalf("a scan whose first address is silent and second answers failed: %v", err)
+	}
+	if silentAttempts.Load() == 0 {
+		t.Error("the silent first address was never tried")
+	}
+	if listener.accepted.Load() == 0 || result.IP != "127.0.0.1" {
+		t.Errorf("the second address was not measured: ip %q", result.IP)
+	}
+}
+
+// TestACancelledScanReturnsNoResult stops a scan while some probes still wait
+// on a server that stalls them. A probe cut short reads as a refusal, so a
+// result built from the probes that finished would grade the server on part
+// of a scan. The scan returns an error and no result.
+func TestACancelledScanReturnsNoResult(t *testing.T) {
+	installNoLookup(t)
+
+	release := make(chan struct{})
+	var stalled atomic.Int64
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.StartTLS()
+	base := server.TLS.Clone()
+	// The ClientHello of a cipher suite probe offers one TLS 1.2 suite. Those
+	// handshakes stall until the test ends; the others complete, so the scan
+	// has something to report when it is stopped.
+	server.TLS.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		if len(hello.CipherSuites) <= 2 && !slices.Contains(hello.SupportedVersions, tls.VersionTLS13) {
+			stalled.Add(1)
+			<-release
+			return nil, errors.New("released")
+		}
+		return base, nil
+	}
+	t.Cleanup(func() { close(release); server.Close() })
+	port := server.Listener.Addr().(*net.TCPAddr).Port
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	result, err := analyze.Scan(ctx, "localhost", port, analyze.Options{
+		Addresses:      []netip.Addr{netip.MustParseAddr("127.0.0.1")},
+		ConnectTimeout: 10 * time.Second,
+	})
+	if stalled.Load() == 0 {
+		t.Fatal("no probe stalled, so the test did not stop a scan part way")
+	}
+	if err == nil || result != nil {
+		t.Fatalf("a scan stopped part way returned a result (error %v)", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("the error does not say the scan's time ran out: %v", err)
 	}
 }
 
@@ -343,6 +473,9 @@ func TestScanRefusesBadInput(t *testing.T) {
 	lookups := installNoLookup(t)
 	recorder := &dialRecorder{allowed: "nothing is allowed"}
 	opts := analyze.Options{Dial: recorder.dial}
+	// A zero address must be refused before any connection: without the check
+	// it reaches the dial function as "invalid IP:443".
+	zero := analyze.Options{Dial: recorder.dial, Addresses: []netip.Addr{{}}}
 
 	cases := []struct {
 		name string
@@ -354,7 +487,7 @@ func TestScanRefusesBadInput(t *testing.T) {
 		{"port above 65535", "localhost", 65536, opts},
 		{"empty host", "", 443, opts},
 		{"URL as host", "https://localhost", 443, opts},
-		{"zero address", "localhost", 443, analyze.Options{Addresses: []netip.Addr{{}}}},
+		{"zero address", "localhost", 443, zero},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
