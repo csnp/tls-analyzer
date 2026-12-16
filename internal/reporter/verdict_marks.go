@@ -269,7 +269,7 @@ func cnsa2FindingTone(status string) tone {
 	switch status {
 	case "approved":
 		return toneGood
-	case "transitional":
+	case "transitional", "not-approved":
 		return toneWarn
 	case "deprecated", "prohibited":
 		return toneBad
@@ -280,7 +280,8 @@ func cnsa2FindingTone(status string) tone {
 // cnsa2FindingNeedsReplacement reports whether a finding's replacement is
 // advice to act on rather than a note.
 func cnsa2FindingNeedsReplacement(f types.CNSA2Finding) bool {
-	return f.Replacement != "" && (f.Status == "deprecated" || f.Status == "prohibited")
+	return f.Replacement != "" &&
+		(f.Status == "deprecated" || f.Status == "prohibited" || f.Status == "not-approved")
 }
 
 // cnsa2FindingRow is one line of the CNSA 2.0 algorithm status list: a finding,

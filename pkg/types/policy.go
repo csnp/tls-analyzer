@@ -246,7 +246,12 @@ var DefaultPolicies = map[string]Policy{
 			Cipher: CipherRules{
 				MinKeySize:            256,
 				RequireForwardSecrecy: true,
-				RequiredKeyExchange:   []string{"X25519MLKEM768", "SecP384r1MLKEM1024"},
+				// CNSA 2.0 approves AES-256 only. MinKeySize removes AES-128;
+				// ChaCha20-Poly1305 has a 256-bit key and is removed by name.
+				BannedAlgorithms: []string{"CHACHA20"},
+				// ML-KEM-1024 on its own. A hybrid group carries a classical
+				// component CNSA 2.0 does not list, so none satisfies this.
+				RequiredKeyExchange: []string{"MLKEM1024"},
 			},
 			Certificate: CertificateRules{
 				MinValidityDays: 30,
@@ -257,7 +262,7 @@ var DefaultPolicies = map[string]Policy{
 				RequireHybridKeyExchange:      true,
 				MinQuantumScore:               50,
 				CNSA2TargetYear:               2027,
-				RequiredKeyExchangeAlgorithms: []string{"ML-KEM-768", "ML-KEM-1024"},
+				RequiredKeyExchangeAlgorithms: []string{"ML-KEM-1024"},
 			},
 		},
 	},
@@ -274,7 +279,12 @@ var DefaultPolicies = map[string]Policy{
 			Cipher: CipherRules{
 				MinKeySize:            256,
 				RequireForwardSecrecy: true,
-				RequiredKeyExchange:   []string{"X25519MLKEM768", "SecP384r1MLKEM1024"},
+				// CNSA 2.0 approves AES-256 only. MinKeySize removes AES-128;
+				// ChaCha20-Poly1305 has a 256-bit key and is removed by name.
+				BannedAlgorithms: []string{"CHACHA20"},
+				// ML-KEM-1024 on its own. A hybrid group carries a classical
+				// component CNSA 2.0 does not list, so none satisfies this.
+				RequiredKeyExchange: []string{"MLKEM1024"},
 			},
 			Certificate: CertificateRules{
 				MinValidityDays: 30,
@@ -285,7 +295,7 @@ var DefaultPolicies = map[string]Policy{
 				RequireHybridKeyExchange:      true,
 				MinQuantumScore:               70,
 				CNSA2TargetYear:               2030,
-				RequiredKeyExchangeAlgorithms: []string{"ML-KEM-768", "ML-KEM-1024"},
+				RequiredKeyExchangeAlgorithms: []string{"ML-KEM-1024"},
 			},
 		},
 	},
@@ -301,19 +311,21 @@ var DefaultPolicies = map[string]Policy{
 			Cipher: CipherRules{
 				MinKeySize:            256,
 				RequireForwardSecrecy: true,
+				BannedAlgorithms:      []string{"CHACHA20"},
+				RequiredKeyExchange:   []string{"MLKEM1024"},
 			},
 			Certificate: CertificateRules{
 				MinValidityDays:             30,
 				MinRSAKeySize:               4096,
 				MinECCKeySize:               384,
-				RequiredSignatureAlgorithms: []string{"ML-DSA-65", "ML-DSA-87", "SLH-DSA"},
+				RequiredSignatureAlgorithms: []string{"ML-DSA-87"},
 			},
 			Quantum: QuantumRules{
 				RequireHybridKeyExchange:      true,
 				RequirePQCCertificates:        true,
 				MinQuantumScore:               90,
 				CNSA2TargetYear:               2035,
-				RequiredKeyExchangeAlgorithms: []string{"ML-KEM-768", "ML-KEM-1024"},
+				RequiredKeyExchangeAlgorithms: []string{"ML-KEM-1024"},
 			},
 		},
 	},

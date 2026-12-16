@@ -789,7 +789,7 @@ func (r *TextReporter) printCNSA2Timeline(w *strings.Builder, timeline *types.CN
 			switch row.Status {
 			case "approved":
 				statusColor = colorGreen
-			case "transitional":
+			case "transitional", "not-approved":
 				statusColor = colorYellow
 			case "deprecated":
 				statusColor = colorRed

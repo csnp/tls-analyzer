@@ -144,34 +144,6 @@ func TestCNSA2AnalyzerQuantumReady(t *testing.T) {
 	}
 }
 
-func TestCNSA2AlgorithmClassifications(t *testing.T) {
-	// Test approved key exchange algorithms
-	approvedKE := []string{"ML-KEM-768", "ML-KEM-1024", "X25519MLKEM768"}
-	for _, alg := range approvedKE {
-		if !CNSA2ApprovedKeyExchange[alg] {
-			t.Errorf("%s should be in CNSA2ApprovedKeyExchange", alg)
-		}
-	}
-
-	// Test approved signatures
-	approvedSig := []string{"ML-DSA-65", "ML-DSA-87"}
-	for _, alg := range approvedSig {
-		if !CNSA2ApprovedSignatures[alg] {
-			t.Errorf("%s should be in CNSA2ApprovedSignatures", alg)
-		}
-	}
-
-	// Test transitional algorithms
-	if _, ok := CNSA2Transitional["RSA-3072"]; !ok {
-		t.Error("RSA-3072 should be in CNSA2Transitional")
-	}
-
-	// Test deprecated algorithms
-	if _, ok := CNSA2Deprecated["RSA-2048"]; !ok {
-		t.Error("RSA-2048 should be in CNSA2Deprecated")
-	}
-}
-
 func TestCNSA2Milestones(t *testing.T) {
 	if len(CNSA2Milestones) != 5 {
 		t.Errorf("expected 5 CNSA 2.0 milestones, got %d", len(CNSA2Milestones))

@@ -40,8 +40,8 @@ Available Security Policies:
 |--------|----------|
 | `modern` | General-purpose secure configuration for web applications |
 | `strict` | High-security environments requiring TLS 1.3 only |
-| `cnsa-2.0-2027` | Government/defense systems needing CNSA 2.0 by 2027 |
-| `cnsa-2.0-2030` | TLS 1.3 only, ML-KEM key exchange and a quantum readiness score of at least 70, which no publicly trusted setup reaches today (see below) |
+| `cnsa-2.0-2027` | Government/defense systems needing CNSA 2.0 by 2027. Requires ML-KEM-1024 key exchange, which this scanner cannot observe, so compliance is never established (see below) |
+| `cnsa-2.0-2030` | TLS 1.3 only, ML-KEM-1024 key exchange and a quantum readiness score of at least 70, which no publicly trusted setup reaches today (see below) |
 | `cnsa-2.0-2035` | Full post-quantum transition planning |
 
 Custom policies are YAML. `tlsanalyzer print-policy <name>` prints any built-in
@@ -56,9 +56,14 @@ inherited one. See [Custom Policies](#custom-policies) below for the full schema
 asks for:
 
 - TLS 1.3 only. TLS 1.0, 1.1 and 1.2 are banned.
-- Cipher suites with keys of at least 256 bits and forward secrecy.
-- Hybrid ML-KEM key exchange: the group `X25519MLKEM768` or
-  `SecP384r1MLKEM1024`, with ML-KEM-768 or ML-KEM-1024 as its post-quantum part.
+- Cipher suites with keys of at least 256 bits and forward secrecy, and no
+  ChaCha20. CNSA 2.0 approves AES-256 only.
+- ML-KEM-1024 key exchange: the group `MLKEM1024`
+  (`cipher.requiredKeyExchange`), with ML-KEM-1024 as the post-quantum part
+  (`quantum.requiredKeyExchangeAlgorithms`). A hybrid group does not satisfy
+  `cipher.requiredKeyExchange`, because its classical half is not a CNSA 2.0
+  algorithm. See [the CNSA 2.0 guide](cnsa-2.0-compliance.md) for the source of
+  each algorithm's status.
 - A certificate with an RSA key of at least 3072 bits or an ECC key of at least
   384 bits, and at least 30 days left before it expires.
 - A quantum readiness score of at least 70.
@@ -96,6 +101,26 @@ ports 443 and 65535, that kept the command whole for every host name length
 from 1 to 254 characters, with no `--sni` name and with a different 253-character
 one. Scanned as `127.0.0.1`, the command fit whole for every `--sni` name of up
 to 254 characters.
+
+The scanner cannot offer `MLKEM1024` either, so it cannot measure whether a
+server supports it. A rule it cannot measure is not failed: when no required
+group was observed and at least one of them is a group the scanner cannot
+offer, `cipher.requiredKeyExchange` and
+`quantum.requiredKeyExchangeAlgorithms` are listed as not evaluated, with the
+reason, and no violation says the host lacks the group. This holds for any
+policy, not only the presets: the groups the scanner cannot offer are the pure
+ML-KEM groups (`MLKEM512`, `MLKEM768`, `MLKEM1024`) and any hybrid group this
+build leaves out of its ClientHello (see [how it works](how-it-works.md)). A
+required group the scanner can offer and did not observe is still a
+violation.
+
+Under the three CNSA 2.0 presets both key exchange rules are therefore not
+evaluated for every host, so the best verdict is "compliance not established"
+and the command exits 2. A host that breaks a measurable rule is still
+reported non-compliant. Until 0.5.0 these presets accepted `X25519MLKEM768`,
+ML-KEM-768 and ChaCha20-Poly1305, none of which CNSA 2.0 approves, so a run
+that passed with 0.4.1 now exits 2 at best. Confirm ML-KEM-1024 support with
+`openssl s_client -groups MLKEM1024 -connect <host>:443`.
 
 Measured on version 0.4.1: the scanner could not complete a handshake with a
 server that offered only `MLKEM1024` key exchange, or with one that presented
@@ -300,11 +325,10 @@ rules:
     # year means in practice.
     cnsa2TargetYear: 2027
 
-    # Required key exchange algorithms
+    # Required key exchange algorithms, matched against a group's name or its
+    # post-quantum part. CNSA 2.0 approves ML-KEM-1024 only.
     requiredKeyExchangeAlgorithms:
-      - ML-KEM-768
       - ML-KEM-1024
-      - X25519MLKEM768
 ```
 
 Certificate signature requirements live under `rules.certificate`, not here.

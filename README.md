@@ -23,7 +23,7 @@
 
 **QRAMM TLS Analyzer** is an open-source command-line tool that performs comprehensive TLS security analysis with a focus on **post-quantum cryptography (PQC) readiness**. As quantum computing advances, organizations must prepare their cryptographic infrastructure for the post-quantum era. This tool helps you understand your current TLS posture and provides actionable guidance for CNSA 2.0 compliance.
 
-Part of the [QRAMM (Quantum Readiness Assurance Maturity Model)](https://qramm.org) toolkit, developed by the [Cyber Security Non-Profit (CSNP)](https://csnp.org).
+Part of the [QRAMM (Quantum Readiness Assurance Maturity Model)](https://qramm.org) toolkit, developed by the [CyberSecurity Nonprofit (CSNP)](https://csnp.org).
 
 > **Responsible use warning**
 >
@@ -82,8 +82,8 @@ Sample terminal output:
 
   Target: example.com
   IP: 172.66.147.243
-  Scanned: 2026-10-18 13:31:29 MDT
-  Duration: 126.759917ms
+  Scanned: 2026-12-16 06:41:02 MST
+  Duration: 146.122625ms
 
 ───────────────────────────────────────────────────────────────
   OVERALL GRADE
@@ -107,9 +107,9 @@ Sample terminal output:
 ───────────────────────────────────────────────────────────────
 
     Current Phase:      New NSS Systems
-    Timeline Score:     84/100
-    Days to Deadline:   74
-    Next Action:        Legacy protocol still enabled: TLS 1.2
+    Timeline Score:     72/100
+    Days to Deadline:   15
+    Next Action:        ML-KEM-1024 key exchange not detected (X25519MLKEM768 is post-quantum but not CNSA 2.0 approved)
     Scope:              milestone status reports whether this server can negotiate
                         the algorithms a milestone requires. A milestone can be met
                         while the server also still accepts weaker options, so a
@@ -122,7 +122,8 @@ Sample terminal output:
     Milestones:
       legend: ✓ met, ◐ partial, ○ in progress, ✗ not met, - not yet required
       ○ in progress, deadline passed: Preparation Phase (2025-12-31)
-      ✓ met: New NSS Systems (2027-01-01)
+      ◐ partial: New NSS Systems (2027-01-01)
+         └─ ML-KEM-1024 key exchange not detected (X25519MLKEM768 is post-quantum but not CNSA 2.0 approved)
       ◐ partial: TLS 1.3 Required (2030-01-02)
          └─ Legacy protocol still enabled: TLS 1.2
          └─ Legacy protocol still enabled: TLS 1.1
@@ -139,7 +140,7 @@ Sample terminal output:
     Status:      ✓ Valid
     Subject:     CN=example.com
     Issuer:      CN=Cloudflare TLS Issuing ECC CA 3,O=SSL Corporation,C=US
-    Valid:       2026-09-26 to 2026-12-25
+    Valid:       2026-11-24 to 2027-02-22
     Key:         ECDSA 256-bit
     Signature:   ECDSA-SHA256
     SANs:        "example.com", "*.example.com"
@@ -151,13 +152,13 @@ Sample terminal output:
 Abridged by cutting whole sections, not by editing lines: the real report also
 carries the CNSA 2.0 algorithm status listing, which gives one line per
 algorithm and status with a count where several cipher suites share it, as in
-`[transitional] symmetric: AES (9 cipher suites)`, plus the protocol, cipher
+`[not-approved] symmetric: AES 128-bit (9 cipher suites)`, plus the protocol, cipher
 suite, quantum risk, vulnerability,
 recommendation and scan coverage sections, and every enumerated key exchange
 group and cipher suite.
 
-Generated with `tlsanalyzer example.com --no-color` on the 0.5.0 build, and
-re-checked against it line for line on 2026-10-18.
+Generated with `tlsanalyzer example.com --no-color` on the 0.5.0 build on
+2026-12-16.
 
 The score breakdown reconciles: the four dimensions total 66 of 100 points, the
 vulnerability findings deduct 45, and the headline is 66 - 45 = 21.
@@ -165,6 +166,14 @@ vulnerability findings deduct 45, and the headline is 66 - 45 = 21.
 Adding `--policy cnsa-2.0-2027` prints a second CNSA 2.0 verdict, which can
 disagree with the timeline milestone above because the two have different
 scope. Both print a scope note saying which question they answer.
+
+Post-quantum ready and CNSA 2.0 compliant are separate verdicts. The hybrid
+group `X25519MLKEM768` earns the Q grade above, and the CNSA 2.0 section reports
+it `not-approved`, because CNSA 2.0 approves ML-KEM-1024 alone for key
+establishment. It also approves AES-256 only, so ChaCha20-Poly1305 and AES-128
+are `not-approved`. The statuses follow the NSA advisory "Announcing the
+Commercial National Security Algorithm Suite 2.0" (September 2022); see
+[docs/cnsa-2.0-compliance.md](docs/cnsa-2.0-compliance.md).
 
 ## What it does
 

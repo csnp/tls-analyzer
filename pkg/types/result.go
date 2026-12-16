@@ -228,6 +228,14 @@ const (
 	CheckNotPerformed CheckResult = "notPerformed"
 )
 
+// Names of the certificate checks, as Grade.UnverifiedChecks carries them. The
+// grader writes them and every reporter reads them, so they are defined once
+// here rather than repeated as literals in each package.
+const (
+	CertificateCheckChainTrust = "certificate chain trust"
+	CertificateCheckNameMatch  = "certificate name match"
+)
+
 // Fingerprints contains certificate fingerprints.
 type Fingerprints struct {
 	SHA256 string `json:"sha256"`

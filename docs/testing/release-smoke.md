@@ -84,6 +84,12 @@ otherwise skip have to run, and each must be reported whatever its outcome.
 - [ ] `tlsanalyzer untrusted-root.badssl.com` reports the chain as not trusted,
       the certificate dimension as `0/25`, and a `CERT_CHAIN_UNTRUSTED` HIGH
       finding. openssl reports `verify error:num=19`.
+- [ ] On macOS or Windows, the same kind of chain scanned pinned
+      (`tlsanalyzer <name>:<port> --connect-to <ip> --format sarif`) reports a
+      `CERT_CHAIN_NOT_VERIFIED` result at level `error` whose message says the
+      check did not run and why, and the CBOM carries
+      `qramm:unverifiedChecks`. A pinned SARIF log with no results is the 0.5.0
+      release-test failure this step exists for.
 - [ ] `tlsanalyzer example.com --sni cloudflare.com` reports the certificate as
       valid for `cloudflare.com`, and a scan warning names both that name and
       the target, because "Target: example.com" and "valid for cloudflare.com"

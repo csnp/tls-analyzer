@@ -1276,6 +1276,9 @@ func (e *PolicyEvaluator) evaluateCipher(result *types.ScanResult, rules *types.
 				}
 			}
 		}
+		if !found && skipUnofferedKeyExchange(pr, "cipher.requiredKeyExchange", rules.RequiredKeyExchange) {
+			found = true
+		}
 		if !found {
 			pr.Violations = append(pr.Violations, types.PolicyViolation{
 				Rule:        "cipher.requiredKeyExchange",
@@ -1283,11 +1286,52 @@ func (e *PolicyEvaluator) evaluateCipher(result *types.ScanResult, rules *types.
 				Description: "Required key exchange algorithm not found",
 				Expected:    strings.Join(rules.RequiredKeyExchange, " or "),
 				Actual:      "None of the required algorithms detected",
-				Remediation: "Enable hybrid PQC key exchange (e.g., X25519MLKEM768)",
+				Remediation: "Enable one of: " + strings.Join(rules.RequiredKeyExchange, ", "),
 			})
 		}
 	}
 }
+
+// skipUnofferedKeyExchange records rule as not evaluated, and reports true,
+// when none of the required key exchange entries was found and at least one of
+// them names a group this build of the scanner cannot offer.
+//
+// Such a rule cannot be failed. The built-in CNSA 2.0 policies require
+// MLKEM1024, which Go's TLS stack does not define, so the scanner never offers
+// it, and a violation reading "Required key exchange algorithm not found" was
+// raised against every host, including one that accepts ML-KEM-1024. A server
+// may support the unofferable group even when it supports none of the others,
+// so absence is not established either. The rule is listed as not evaluated,
+// which leaves the verdict incomplete: compliance is not established and the
+// command exits 2, without a claim that the host lacks the group.
+func skipUnofferedKeyExchange(pr *types.PolicyResult, rule string, required []string) bool {
+	var named []string
+	var reasons []string
+	for _, g := range keyExchangeGroupsNotOffered() {
+		for _, r := range required {
+			if equalFoldAlgorithm(r, g.Name) || equalFoldAlgorithm(r, g.PQCAlgorithm) {
+				named = append(named, g.Name)
+				reasons = append(reasons, g.Reason)
+				break
+			}
+		}
+	}
+	if len(named) == 0 {
+		return false
+	}
+	pr.SkippedRules = append(pr.SkippedRules, types.SkippedPolicyRule{
+		Rule: rule,
+		Reason: fmt.Sprintf(
+			"this policy requires one of %s. None was observed, but the scanner cannot offer %s (%s), "+
+				"so whether the server supports it is not measured. The rule is not evaluated "+
+				"rather than reported as unmet",
+			strings.Join(required, ", "), strings.Join(named, ", "), strings.Join(reasons, "; ")),
+	})
+	return true
+}
+
+// keyExchangeGroupsNotOffered is the scanner's list of groups it cannot offer.
+var keyExchangeGroupsNotOffered = scanner.KeyExchangeGroupsNotOffered
 
 // chainTrustActual states why the chain was not trusted, for the Actual field of
 // the violation.
@@ -1621,6 +1665,10 @@ func (e *PolicyEvaluator) evaluateQuantum(result *types.ScanResult, rules *types
 					break
 				}
 			}
+		}
+		if !found && skipUnofferedKeyExchange(pr, "quantum.requiredKeyExchangeAlgorithms",
+			rules.RequiredKeyExchangeAlgorithms) {
+			found = true
 		}
 		if !found {
 			pr.Violations = append(pr.Violations, types.PolicyViolation{

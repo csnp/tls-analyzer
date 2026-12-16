@@ -1661,8 +1661,9 @@ func parseCSComponents(cs *types.CipherSuite, name string) {
 		// In TLS 1.3 the key exchange is negotiated separately from the cipher
 		// suite, so this flag describes only the bulk cipher's resistance to
 		// Grover's algorithm, which halves the effective key length. A 256-bit
-		// key retains 128-bit security and meets CNSA 2.0; a 128-bit key does
-		// not. The key exchange is reported separately in keyExchanges.
+		// key retains 128-bit security; a 128-bit key does not. This is not a
+		// CNSA 2.0 verdict: CNSA 2.0 approves AES-256 only, not ChaCha20. The
+		// key exchange is reported separately in keyExchanges.
 		cs.QuantumSafe = cs.Bits >= 256
 		return
 	}

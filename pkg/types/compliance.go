@@ -60,7 +60,7 @@ type CNSA2Milestone struct {
 type CNSA2Finding struct {
 	Category    string   `json:"category"` // key-exchange, signature, symmetric, hash
 	Algorithm   string   `json:"algorithm"`
-	Status      string   `json:"status"` // approved, transitional, deprecated, prohibited
+	Status      string   `json:"status"` // approved, transitional, not-approved, deprecated, prohibited
 	Replacement string   `json:"replacement,omitempty"`
 	Deadline    string   `json:"deadline,omitempty"`
 	References  []string `json:"references,omitempty"`

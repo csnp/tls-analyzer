@@ -397,8 +397,8 @@ func scoreCertificate(cert *types.Certificate) (int, int) {
 // Names of the certificate checks, as Grade.UnverifiedChecks and the reports
 // carry them.
 const (
-	CheckNameChainTrust = "certificate chain trust"
-	CheckNameNameMatch  = "certificate name match"
+	CheckNameChainTrust = types.CertificateCheckChainTrust
+	CheckNameNameMatch  = types.CertificateCheckNameMatch
 )
 
 // unverifiedCertificateChecks names the certificate checks that did not run
