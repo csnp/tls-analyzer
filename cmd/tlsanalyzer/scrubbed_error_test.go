@@ -52,7 +52,7 @@ func TestAFailedScanScrubsTheErrorAndStillUnwraps(t *testing.T) {
 	scan := func(context.Context, string) (*types.ScanResult, error) { return nil, sentinel }
 
 	err := scanSingleTarget(context.Background(), scan,
-		analyzer.NewCNSA2Analyzer(), analyzer.NewPolicyEvaluator(),
+		analyzer.NewPolicyEvaluator(),
 		"host.invalid", nil, io.Discard)
 	if err == nil {
 		t.Fatal("a failed scan returned no error")

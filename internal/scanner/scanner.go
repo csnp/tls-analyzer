@@ -59,11 +59,28 @@ type reachedAddresses struct {
 
 // record notes the address of a completed connection, from its RemoteAddr.
 func (r *reachedAddresses) record(addr net.Addr) {
-	tcp, ok := addr.(*net.TCPAddr)
-	if !ok {
+	var ip string
+	switch a := addr.(type) {
+	case *net.TCPAddr:
+		ip = a.IP.String()
+	case nil:
 		return
+	default:
+		// A connection from a caller's Dial may carry another net.Addr type.
+		// Its text is used when it is a TCP address of an IP and a port.
+		if a.Network() != "tcp" {
+			return
+		}
+		host, _, err := net.SplitHostPort(a.String())
+		if err != nil {
+			return
+		}
+		parsed, err := netip.ParseAddr(host)
+		if err != nil {
+			return
+		}
+		ip = parsed.String()
 	}
-	ip := tcp.IP.String()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !slices.Contains(r.addrs, ip) {
@@ -119,6 +136,20 @@ type Config struct {
 	// what a client on that host would use. Tests set it so that the verdict
 	// does not depend on the trust store of the machine running them.
 	TrustRoots *x509.CertPool
+
+	// Dial, when set, opens every TCP connection of a scan, and Scan performs
+	// no name lookup of its own. It is called with network "tcp" and an
+	// address of the form host:port, where host is one of Addresses when they
+	// are set and the target's host otherwise. A caller that has resolved and
+	// checked the name itself sets both, so that no connection can reach an
+	// address it did not check.
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
+
+	// Addresses, when set, are the addresses every connection of a scan is made
+	// to, tried in order, in place of the addresses the host name resolves to.
+	// Scan performs no name lookup. The host name is still sent as the SNI,
+	// unless SNI is set, and is still the host the report names.
+	Addresses []netip.Addr
 }
 
 // DefaultConfig returns sensible defaults.
@@ -160,11 +191,22 @@ func (s *Scanner) Scan(ctx context.Context, target string) (*types.ScanResult, e
 		ScannerVersion: Version,
 	}
 
-	// Resolve IP. A name that does not resolve was never measured, and must not
-	// be presented as a scan result.
-	ips, err := LookupIP(host)
-	if err != nil || len(ips) == 0 {
-		return nil, fmt.Errorf("cannot resolve %s: %w", host, err)
+	if s.pinned() {
+		// The caller chose where connections go, through Dial, Addresses or
+		// both, so the scan looks nothing up. A lookup here could only answer
+		// differently from the one the caller checked.
+		for _, a := range s.config.Addresses {
+			if !a.IsValid() {
+				return nil, errors.New("invalid address in Addresses: the zero netip.Addr")
+			}
+		}
+	} else {
+		// Resolve IP. A name that does not resolve was never measured, and must
+		// not be presented as a scan result.
+		ips, err := LookupIP(host)
+		if err != nil || len(ips) == 0 {
+			return nil, fmt.Errorf("cannot resolve %s: %w", host, err)
+		}
 	}
 
 	// The address the result names is the one its connections reached, which
@@ -394,7 +436,9 @@ func anyProtocolSupported(protocols []types.Protocol) bool {
 // path, tells the two apart.
 func (s *Scanner) noHandshakeError(ctx context.Context, host string, port int) error {
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	conn, err := (&net.Dialer{Timeout: s.config.ConnectTimeout}).DialContext(ctx, "tcp", addr)
+	dialCtx, cancel := s.withConnectTimeout(ctx)
+	conn, err := s.connect(dialCtx, host, port)
+	cancel()
 	if err != nil {
 		// addr, as in the messages below. Written from host and port, an IPv6
 		// address lost its brackets and its port read as part of it: ::1:1.
@@ -782,13 +826,7 @@ func (s *Scanner) probeKeyExchangeGroups(ctx context.Context, host string, port 
 				CurvePreferences:   []tls.CurveID{group},
 			}
 
-			addr := net.JoinHostPort(host, strconv.Itoa(port))
-			dialer := &tls.Dialer{
-				NetDialer: &net.Dialer{Timeout: s.config.ConnectTimeout},
-				Config:    cfg,
-			}
-
-			conn, err := dialer.DialContext(ctx, "tcp", addr)
+			conn, err := s.dialTLS(ctx, host, port, cfg)
 			if err != nil {
 				return
 			}
@@ -797,7 +835,7 @@ func (s *Scanner) probeKeyExchangeGroups(ctx context.Context, host string, port 
 
 			// Confirm the server actually selected the offered group rather
 			// than assuming a successful handshake implies it.
-			state := conn.(*tls.Conn).ConnectionState()
+			state := conn.ConnectionState()
 			if state.CurveID == group {
 				results[idx] = probeResult{ke: keyExchangeFromGroup(group)}
 			}
@@ -860,20 +898,14 @@ func (s *Scanner) probeCipherSuites(ctx context.Context, host string, port int,
 				CipherSuites:       []uint16{id},
 			}
 
-			addr := net.JoinHostPort(host, strconv.Itoa(port))
-			dialer := &tls.Dialer{
-				NetDialer: &net.Dialer{Timeout: s.config.ConnectTimeout},
-				Config:    cfg,
-			}
-
-			conn, err := dialer.DialContext(ctx, "tcp", addr)
+			conn, err := s.dialTLS(ctx, host, port, cfg)
 			if err != nil {
 				return
 			}
 			defer func() { _ = conn.Close() }()
 			reached.record(conn.RemoteAddr())
 
-			state := conn.(*tls.Conn).ConnectionState()
+			state := conn.ConnectionState()
 			if state.CipherSuite != id {
 				return
 			}
@@ -918,10 +950,7 @@ func (s *Scanner) probeConnection(ctx context.Context, host string, port int,
 		ServerName:         s.getSNI(host),
 	}
 
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	dialer := &net.Dialer{Timeout: s.config.ConnectTimeout}
-
-	conn, err := tls.DialWithDialer(dialer, "tcp", addr, cfg)
+	conn, err := s.dialTLS(ctx, host, port, cfg)
 	if err != nil {
 		return nil, nil, nil, nil
 	}
@@ -980,19 +1009,86 @@ func (s *Scanner) probeConnection(ctx context.Context, host string, port int,
 // address it reached when the handshake completed.
 func (s *Scanner) tryConnect(ctx context.Context, host string, port int, cfg *tls.Config,
 	reached *reachedAddresses) bool {
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	dialer := &tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: s.config.ConnectTimeout},
-		Config:    cfg,
-	}
-
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, err := s.dialTLS(ctx, host, port, cfg)
 	if err != nil {
 		return false
 	}
 	reached.record(conn.RemoteAddr())
 	_ = conn.Close()
 	return true
+}
+
+// pinned reports whether the caller chose where connections go, through Dial
+// or Addresses, in which case the scan looks nothing up.
+func (s *Scanner) pinned() bool {
+	return s.config.Dial != nil || len(s.config.Addresses) > 0
+}
+
+// dialAddresses returns the host:port addresses a connection to the target is
+// made to, in the order they are tried: each of Addresses when they are set,
+// and the target's own host name otherwise.
+func (s *Scanner) dialAddresses(host string, port int) []string {
+	p := strconv.Itoa(port)
+	if len(s.config.Addresses) == 0 {
+		return []string{net.JoinHostPort(host, p)}
+	}
+	addrs := make([]string, len(s.config.Addresses))
+	for i, a := range s.config.Addresses {
+		addrs[i] = net.JoinHostPort(a.String(), p)
+	}
+	return addrs
+}
+
+// connect opens the TCP connection for one probe. It is the only place a scan
+// connects: through Config.Dial when it is set, and through a net.Dialer with
+// ConnectTimeout otherwise, to each of dialAddresses in turn until one accepts.
+func (s *Scanner) connect(ctx context.Context, host string, port int) (net.Conn, error) {
+	dial := s.config.Dial
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: s.config.ConnectTimeout}).DialContext
+	}
+	var firstErr error
+	for _, addr := range s.dialAddresses(host, port) {
+		conn, err := dial(ctx, "tcp", addr)
+		if err == nil {
+			return conn, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, firstErr
+}
+
+// withConnectTimeout bounds ctx by ConnectTimeout. A zero ConnectTimeout means
+// no timeout, as it did for the net.Dialer the probes used before.
+func (s *Scanner) withConnectTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s.config.ConnectTimeout > 0 {
+		return context.WithTimeout(ctx, s.config.ConnectTimeout)
+	}
+	return context.WithCancel(ctx)
+}
+
+// dialTLS connects through connect and completes a TLS handshake under cfg,
+// with ConnectTimeout covering the connection and the handshake together, as
+// it did when the probes used tls.Dialer.
+func (s *Scanner) dialTLS(ctx context.Context, host string, port int, cfg *tls.Config) (*tls.Conn, error) {
+	ctx, cancel := s.withConnectTimeout(ctx)
+	defer cancel()
+
+	raw, err := s.connect(ctx, host, port)
+	if err != nil {
+		return nil, err
+	}
+	conn := tls.Client(raw, cfg)
+	if err := conn.HandshakeContext(ctx); err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	return conn, nil
 }
 
 func (s *Scanner) getSNI(host string) string {

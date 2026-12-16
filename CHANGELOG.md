@@ -5,7 +5,54 @@ All notable changes to QRAMM TLS Analyzer are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5.0] - 2026-10-18
+## [0.5.0] - 2026-12-16
+
+### A public Go package, and a scan that connects only where the caller says
+
+The analysis is now a public package, `pkg/analyze`, which another Go program
+can import. It was under `internal/`, so only this module could call it. The
+command is built on the same package, so both take one code path, and
+`analyze.Scan` returns the `types.ScanResult` the command prints with
+`--format json`, CNSA 2.0 timeline included.
+
+```go
+result, err := analyze.Scan(ctx, "example.com", 443, analyze.Options{
+	Dial:      dial,
+	Addresses: []netip.Addr{checked},
+})
+```
+
+`Options.Dial` and `Options.Addresses` let a caller decide where every
+connection goes. With either set, the scan performs no name lookup, and every
+connection, including the extra one made only when no handshake completes,
+goes through `Dial`, or to `Addresses` when `Dial` is not set. Before, the scan
+looked the name up and then every probe dialled the host name again, so a name
+that answered differently between lookups could send a probe to an address the
+caller had not checked. Without either option the scan looks the name up and
+connects as before.
+
+The new `--connect-to <ip>` flag does the same from the command line: the scan
+connects to that address, looks nothing up, and still sends the host name as
+the SNI and names it in the report. `--sni` still sets the name sent. The flag
+takes one target, and an address with brackets or a port is refused.
+
+Each probe now connects through one function and completes its TLS handshake
+on that connection, where it used `tls.Dialer` or `tls.DialWithDialer`. The
+connect timeout still covers the connection and the handshake together, and
+the JSON report of a local test server has the same fields as before the
+change. A connection whose remote address is not a `*net.TCPAddr`, which a
+caller's dial function can return, still sets the result's `ip` when the
+address is TCP and reads as an IP address and port.
+
+The `pkg/analyze` tests run a local TLS server and a dial function that records
+every address and refuses any other. They fail if the server accepts a
+connection the dial function did not make, if the scan looks a name up, or if
+a connection goes to an address that was not given. Each was observed to fail
+with one probe, or the no-handshake connection, dialling on its own, and with a
+lookup added before the scan. The `cmd/tlsanalyzer` tests hold the JSON report
+of a local server to the keys it had before the change, and check that
+`--connect-to` looks nothing up, keeps the host name, sends `--sni` when it is
+given, and refuses a value that is not one address.
 
 ### The CBOM security levels hold security strength, not key size
 

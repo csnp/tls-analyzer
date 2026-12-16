@@ -27,6 +27,9 @@ Flags:
                              is accepted either way
       --compact              Compact JSON output (no indentation)
   -c, --concurrency int      Number of concurrent scans for batch mode (default 10)
+      --connect-to string    Connect to this IP address instead of looking up the
+                             target's host name. The host name is still sent as the
+                             SNI, unless --sni is given, and named in the report
   -f, --format string        Output format: text, json, sarif, cbom, html (default "text")
   -h, --help                 help for tlsanalyzer
       --no-color             Disable colored output
@@ -64,6 +67,19 @@ Exit codes:
 
 `--policy` and `--policy-file` both name a policy, so passing both is an error
 rather than one silently winning.
+
+## Connecting to a given address
+
+`--connect-to <ip>` scans the server at that address without looking up the
+target's host name, and still sends the host name as the SNI and names it in
+the report. It is for a caller that resolved and checked the name itself:
+
+```bash
+tlsanalyzer example.com --connect-to 192.0.2.10 --format json
+```
+
+It takes one target, so it is refused when more than one target is given.
+`--sni` still sets the name sent, as without `--connect-to`.
 
 ## Output formats
 

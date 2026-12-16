@@ -109,6 +109,7 @@ qramm-tls-analyzer/
 │       ├── grade.go          # Grading system
 │       └── vulnerabilities.go # Vuln detection
 ├── pkg/
+│   ├── analyze/              # Public scan entry point, used by the CLI
 │   └── types/                # Shared types
 │       ├── result.go         # Scan results
 │       ├── policy.go         # Policy definitions

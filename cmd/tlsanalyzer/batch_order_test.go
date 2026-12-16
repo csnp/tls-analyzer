@@ -53,7 +53,7 @@ func runBatch(t *testing.T, targetConcurrency int, scan scanFunc) ([]string, err
 
 	var buf bytes.Buffer
 	outcome := scanBatchTargets(context.Background(), scan,
-		analyzer.NewCNSA2Analyzer(), analyzer.NewPolicyEvaluator(),
+		analyzer.NewPolicyEvaluator(),
 		batchTargets, nil, &buf)
 
 	// Only the target is decoded, so a failure here is unambiguously about
