@@ -351,7 +351,8 @@ func (s *Scanner) Scan(ctx context.Context, target string) (*types.ScanResult, e
 			"the certificate chain was not verified. This scan was told where to connect, and "+
 				"on this operating system verifying against the system trust store can fetch "+
 				"certificates over the network outside that connection. Scan from Linux, or "+
-				"give the scan a root pool, to verify it")
+				"give the scan a root pool, to verify it. The grade counts the unverified chain as "+
+				"untrusted, so it is a lower bound")
 	} else if result.Certificate != nil {
 		result.ScanWarnings = append(result.ScanWarnings,
 			"the certificate chain is verified against the trust store of the machine running "+

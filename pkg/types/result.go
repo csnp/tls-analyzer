@@ -338,6 +338,20 @@ type Grade struct {
 	// upper bound on what a full scan would report and is not comparable with
 	// one. Declining a check must not read as an improvement.
 	VulnerabilitiesAssessed bool `json:"vulnerabilitiesAssessed"`
+
+	// UnverifiedChecks names the certificate checks that did not run, for
+	// example the chain trust of a pinned scan on macOS or Windows. Each is
+	// graded as if it had failed, so Score is a lower bound: a scan that could
+	// not look never grades above one that did. A pinned scan of a chain no
+	// trust store holds graded A (86/100) when the check that did not run
+	// counted as passed, against D (46/100) unpinned.
+	UnverifiedChecks []string `json:"unverifiedChecks,omitempty"`
+
+	// UnverifiedPenalty is the penalty the findings of UnverifiedChecks would
+	// carry had the checks run and failed, deducted from DimensionScore beside
+	// VulnerabilityPenalty. It is zero when the vulnerability checks were
+	// skipped, since a failed check then raises no finding either.
+	UnverifiedPenalty int `json:"unverifiedPenalty,omitempty"`
 }
 
 // QuantumGradeNotAssessed is the QuantumGrade value used when the quantum risk

@@ -36,6 +36,8 @@ func penalisedResult() *types.ScanResult {
 			PublicKeyAlgorithm: "ECDSA",
 			SignatureAlgorithm: "SHA256WithECDSA",
 			DaysUntilExpiry:    365,
+			NameMatch:          types.CheckPassed,
+			ChainTrust:         types.CheckPassed,
 		},
 		QuantumRisk: types.QuantumRiskAssessment{Score: 100, Level: types.RiskLow},
 		Vulnerabilities: []types.Vulnerability{

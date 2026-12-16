@@ -210,6 +210,8 @@ func TestScoreCertificate(t *testing.T) {
 				PublicKeyBits:      4096,
 				SignatureAlgorithm: "SHA256WithRSA",
 				DaysUntilExpiry:    365,
+				NameMatch:          types.CheckPassed,
+				ChainTrust:         types.CheckPassed,
 			},
 			wantScore: 25, // 15 + 5 + 5 + 5 = 30, capped at 25
 			wantMax:   25,
@@ -220,6 +222,8 @@ func TestScoreCertificate(t *testing.T) {
 				PublicKeyAlgorithm: "ECDSA",
 				SignatureAlgorithm: "SHA256WithECDSA",
 				DaysUntilExpiry:    365,
+				NameMatch:          types.CheckPassed,
+				ChainTrust:         types.CheckPassed,
 			},
 			wantScore: 25, // 15 + 5 + 5 + 5 = 30, capped at 25
 			wantMax:   25,
@@ -231,6 +235,8 @@ func TestScoreCertificate(t *testing.T) {
 				PublicKeyBits:      2048,
 				SignatureAlgorithm: "SHA1WithRSA",
 				DaysUntilExpiry:    365,
+				NameMatch:          types.CheckPassed,
+				ChainTrust:         types.CheckPassed,
 			},
 			wantScore: 13, // 15 + 5 + 3 - 10 = 13
 			wantMax:   25,
@@ -242,6 +248,8 @@ func TestScoreCertificate(t *testing.T) {
 				PublicKeyBits:      2048,
 				SignatureAlgorithm: "SHA256WithRSA",
 				DaysUntilExpiry:    365,
+				NameMatch:          types.CheckPassed,
+				ChainTrust:         types.CheckPassed,
 				IsSelfSigned:       true,
 			},
 			wantScore: 23, // 15 + 5 + 3 + 5 - 5 = 23
@@ -278,6 +286,8 @@ func TestCalculateGrade(t *testing.T) {
 			PublicKeyAlgorithm: "ECDSA",
 			SignatureAlgorithm: "SHA256WithECDSA",
 			DaysUntilExpiry:    365,
+			NameMatch:          types.CheckPassed,
+			ChainTrust:         types.CheckPassed,
 		},
 		QuantumRisk: types.QuantumRiskAssessment{
 			Score: 0, // Classical crypto

@@ -37,6 +37,7 @@ func (s *Scanner) calculateGrade(result *types.ScanResult) types.Grade {
 
 	// Certificate score (max 25 points)
 	certScore, certMax := scoreCertificate(result.Certificate)
+	unverified := unverifiedCertificateChecks(result.Certificate)
 	factors = append(factors, types.GradeFactor{
 		Category: "Certificate",
 		Score:    certScore,
@@ -92,7 +93,17 @@ func (s *Scanner) calculateGrade(result *types.ScanResult) types.Grade {
 	// 21/100 gave a reader no way to reconcile the two numbers.
 	penalties, penaltyTotal := vulnerabilityPenalties(result.Vulnerabilities)
 
-	finalScore := dimensionScore - penaltyTotal
+	// A certificate check that did not run is graded as if it had failed, and
+	// that includes the finding a failure raises. See unverifiedCertificateChecks
+	// for why the grade takes the lower bound rather than leaving the check out.
+	// Without the vulnerability checks a failure raises no finding either, so
+	// there is nothing to assume.
+	unverifiedPenalty := 0
+	if s.config.CheckVulns {
+		unverifiedPenalty = len(unverified) * failedCertificateCheckPenalty()
+	}
+
+	finalScore := dimensionScore - penaltyTotal - unverifiedPenalty
 	penaltyFloored := false
 	if finalScore < 0 {
 		finalScore = 0
@@ -121,6 +132,9 @@ func (s *Scanner) calculateGrade(result *types.ScanResult) types.Grade {
 		// on cloudflare.com it moved the reported grade from F (21/100) to
 		// C (66/100) purely by declining to look.
 		VulnerabilitiesAssessed: s.config.CheckVulns,
+
+		UnverifiedChecks:  unverified,
+		UnverifiedPenalty: unverifiedPenalty,
 	}
 
 	// Only assign a quantum letter when the assessment ran. Deriving one from a
@@ -332,6 +346,18 @@ func scoreCertificate(cert *types.Certificate) (int, int) {
 		return 0, maxScore
 	}
 
+	// A name or chain check that did not run scores as a failed one. A pinned
+	// scan on macOS or Windows does not verify the chain, and this dimension
+	// gave such a certificate 25 of 25 because only CheckFailed zeroed it: a
+	// chain no trust store holds graded A (86/100) pinned and D (46/100)
+	// unpinned. Leaving the check out instead, as --skip-quantum leaves its
+	// dimension out, renormalizes over what remains and still graded that
+	// chain A. Only scoring it as failed keeps the grade of a scan that could
+	// not look at or below the grade of one that did.
+	if len(unverifiedCertificateChecks(cert)) > 0 {
+		return 0, maxScore
+	}
+
 	if cert.DaysUntilExpiry > 30 {
 		score += 5
 	}
@@ -366,6 +392,57 @@ func scoreCertificate(cert *types.Certificate) (int, int) {
 	}
 
 	return score, maxScore
+}
+
+// Names of the certificate checks, as Grade.UnverifiedChecks and the reports
+// carry them.
+const (
+	CheckNameChainTrust = "certificate chain trust"
+	CheckNameNameMatch  = "certificate name match"
+)
+
+// unverifiedCertificateChecks names the certificate checks that did not run
+// and that the grade therefore counts as failed.
+//
+// A check that did not run is not evidence either way, so the grade cannot
+// award its points. It cannot leave the check out either: the rule "a check
+// that did not run contributes neither points nor maximum" renormalizes over
+// what remains, and a failed check zeroes the whole certificate dimension and
+// raises a HIGH finding, so leaving it out graded an untrusted chain A (88)
+// pinned against D (51) unpinned on the same local server. A scan that skips a
+// check must never grade higher than one that runs it, and the only grade
+// that holds for every outcome of the skipped check is the one it gets when
+// the check fails. The report labels that grade a lower bound and names each
+// check counted this way.
+//
+// A chain check that stepped aside because the leaf is outside its validity
+// window is not counted: that is a measured result, reported and scored as
+// expiry, and an unpinned scan steps aside the same way. A certificate that
+// was never received is outside this function too (issue 48).
+func unverifiedCertificateChecks(cert *types.Certificate) []string {
+	if cert == nil || cert.Expired || cert.NotYetValid {
+		return nil
+	}
+	var checks []string
+	if cert.ChainTrust != types.CheckPassed && cert.ChainTrust != types.CheckFailed {
+		checks = append(checks, CheckNameChainTrust)
+	}
+	if cert.NameMatch != types.CheckPassed && cert.NameMatch != types.CheckFailed {
+		checks = append(checks, CheckNameNameMatch)
+	}
+	return checks
+}
+
+// failedCertificateCheckPenalty is the penalty a failed name or chain check
+// carries through the finding it raises: CERT_NAME_MISMATCH,
+// CERT_CHAIN_UNTRUSTED and CERT_SELF_SIGNED on an untrusted chain are all HIGH.
+func failedCertificateCheckPenalty() int {
+	for _, p := range vulnerabilityPenaltyPoints {
+		if p.Severity == types.SeverityHigh {
+			return p.Points
+		}
+	}
+	return 0
 }
 
 // GradeBand is one band of a letter grade: every score at or above Min, and
@@ -523,6 +600,17 @@ func describeCertScore(cert *types.Certificate) string {
 	if cert.ChainTrust == types.CheckFailed {
 		return "Critical: Certificate does not chain to a trusted root"
 	}
+	// Name exactly the check that did not run. This said "name or chain
+	// verification did not run" whenever either had not, including a pinned
+	// scan whose name check passed.
+	if unverified := unverifiedCertificateChecks(cert); len(unverified) > 0 {
+		var passed string
+		if cert.NameMatch == types.CheckPassed {
+			passed = "valid for " + cert.RequestedName + "; "
+		}
+		return "Certificate is current; " + passed + strings.Join(unverified, " and ") +
+			" not verified, so this dimension is scored as if it failed"
+	}
 	if cert.DaysUntilExpiry < 30 {
 		return "Warning: Certificate expiring soon"
 	}
@@ -533,10 +621,7 @@ func describeCertScore(cert *types.Certificate) string {
 	// Say what was checked rather than asserting more than that. This line read
 	// "Valid certificate from trusted CA" while nothing verified the chain at
 	// all, so untrusted-root.badssl.com carried it too.
-	if cert.NameMatch == types.CheckPassed && cert.ChainTrust == types.CheckPassed {
-		return "Certificate is current, valid for " + cert.RequestedName + ", and chains to a trusted root"
-	}
-	return "Certificate is current; name or chain verification did not run"
+	return "Certificate is current, valid for " + cert.RequestedName + ", and chains to a trusted root"
 }
 
 func describeQuantumScore(qr types.QuantumRiskAssessment) string {
