@@ -30,6 +30,9 @@ type sarifRun struct {
 // policy whose only rule was skipped has no result to attach it to, and was
 // indistinguishable from a pass.
 type sarifRunProperties struct {
+	// Target names the target a run describes in a batch log, where an
+	// unreached target's run has no result whose location would name it.
+	Target string              `json:"target,omitempty"`
 	Policy *sarifPolicyVerdict `json:"policy,omitempty"`
 }
 
@@ -119,6 +122,39 @@ type sarifProperties struct {
 
 // Report writes the scan result in SARIF format.
 func (r *SARIFReporter) Report(w io.Writer, result *types.ScanResult) error {
+	return WriteJSON(w, sarifLog(r.buildRun(result)), "  ")
+}
+
+// ReportBatch writes the results of several targets as one SARIF log with one
+// run per target, in the order given. Batch mode wrote one complete log per
+// target back to back, which no JSON parser accepts as one document.
+func (r *SARIFReporter) ReportBatch(w io.Writer, results []*types.ScanResult) error {
+	runs := make([]sarifRun, 0, len(results))
+	for _, result := range results {
+		run := r.buildRun(result)
+		if run.Properties == nil {
+			run.Properties = &sarifRunProperties{}
+		}
+		run.Properties.Target = result.Target
+		runs = append(runs, run)
+	}
+	return WriteJSON(w, sarifLog(runs...), "  ")
+}
+
+// sarifLog wraps runs in a SARIF 2.1.0 log.
+//
+// The raw.githubusercontent.com path of the OASIS repository that this used
+// to name answers 404, so a validator following $schema found nothing.
+func sarifLog(runs ...sarifRun) sarifReport {
+	return sarifReport{
+		Schema:  "https://json.schemastore.org/sarif-2.1.0.json",
+		Version: "2.1.0",
+		Runs:    runs,
+	}
+}
+
+// buildRun builds the SARIF run for one target.
+func (r *SARIFReporter) buildRun(result *types.ScanResult) sarifRun {
 	// A target that produced no measurements produces no rules and no results,
 	// and says so in the one field SARIF has for it. Without this the document is
 	// byte-for-byte the shape a clean host produces, so a gate reading SARIF
@@ -177,30 +213,20 @@ func (r *SARIFReporter) Report(w io.Writer, result *types.ScanResult) error {
 		}
 	}
 
-	// The raw.githubusercontent.com path of the OASIS repository that this used
-	// to name answers 404, so a validator following $schema found nothing.
-	report := sarifReport{
-		Schema:  "https://json.schemastore.org/sarif-2.1.0.json",
-		Version: "2.1.0",
-		Runs: []sarifRun{
-			{
-				Tool: sarifTool{
-					Driver: sarifDriver{
-						Name:            "qramm-tls-analyzer",
-						Version:         result.ScannerVersion,
-						SemanticVersion: result.ScannerVersion,
-						InformationURI:  "https://github.com/csnp/qramm-tls-analyzer",
-						Rules:           rules,
-					},
-				},
-				Invocations: []sarifInvocation{invocation},
-				Results:     results,
-				Properties:  properties,
+	return sarifRun{
+		Tool: sarifTool{
+			Driver: sarifDriver{
+				Name:            "qramm-tls-analyzer",
+				Version:         result.ScannerVersion,
+				SemanticVersion: result.ScannerVersion,
+				InformationURI:  "https://github.com/csnp/qramm-tls-analyzer",
+				Rules:           rules,
 			},
 		},
+		Invocations: []sarifInvocation{invocation},
+		Results:     results,
+		Properties:  properties,
 	}
-
-	return WriteJSON(w, report, "  ")
 }
 
 // Format returns the format name.

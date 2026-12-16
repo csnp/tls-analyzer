@@ -107,8 +107,86 @@ does not yet mark any certificate as quantum-safe, so that value has not
 appeared in a real scan. A parameter set the tool does not know now leaves the
 field out.
 
+### A certificate check that did not run is graded as failed
+
+A scan pinned with `--connect-to`, or through `pkg/analyze` with `Dial` or
+`Addresses`, does not verify the certificate chain on macOS and Windows, and
+the grade still gave the certificate dimension 25 of 25, because only a
+failed check zeroed it. Measured on macOS against a local server whose chain
+ends at a root no trust store holds, before this change:
+
+| scan | chain trust | certificate | grade |
+|---|---|---|---|
+| `localhost:18443` | failed | 0/25 | D (51/100) |
+| `untrusted.test:18443 --connect-to 127.0.0.1` | not performed | 25/25 | A (91/100) |
+
+A check that did not run now scores as a failed one: the certificate dimension
+scores 0 of 25, and the grade deducts the penalty of the HIGH finding a failed
+check raises (15 points), so the pinned scan above now grades D (51/100), the
+same as the unpinned one. The headline says
+`lower bound: certificate chain trust not verified, scored as failed`, the
+breakdown has a `Checks not run, counted as failed` line, the certificate line
+names the check that did not run instead of "name or chain verification did
+not run", and JSON carries `grade.unverifiedChecks` and
+`grade.unverifiedPenalty`. A not-performed name check is graded the same way.
+With `--skip-vulns` a failed check raises no finding, so nothing is deducted
+for it either.
+
+The 0.4.1 rule for a skipped dimension, that a check that did not run
+contributes neither points nor maximum, was not applied here, because it
+raises this grade. A failed chain check zeroes the whole certificate dimension
+and adds a HIGH finding, so the lowest grade is always the failed one, and
+leaving the dimension out renormalizes over the other three: the same pinned
+scan graded A (88/100). The only grade that cannot exceed the grade of a scan
+that ran the check is the one it gets when the check fails. The cost is that a
+pinned scan of a trusted host on macOS or Windows also grades as if its chain
+had failed: `example.com --connect-to 104.20.23.154` grades F (0/100) against
+F (21/100) unpinned. Scan from Linux, or pass `Options.TrustRoots`, to verify
+the chain and grade it as measured. A chain check that stepped aside because
+the leaf is expired or not yet valid is not counted: that certificate already
+scores 0 for its validity window, pinned or not.
+
+`TestAPinnedScanNeverGradesAboveAnUnpinnedOne` (`pkg/analyze`) scans that
+server pinned and unpinned on every system and fails if the pinned grade is
+higher. `TestAnUnverifiedCertificateCheckNeverGradesAboveAFailedOne`
+(`internal/scanner`) compares the grader's output for a check not run and the
+same check failed across 72 combinations of the other dimensions, so it also
+runs where the pinned scan verifies the chain, as on Linux CI. Observed with
+the old scoring put back: the pinned scan graded A (91/100) against D
+(51/100) and both tests failed. They also fail with the dimension left out of
+the total (A 88) and with the 15-point deduction removed (C 66).
+
 ### Fixed
 
+- **`--targets` with `--format sarif`, `cbom` or `html` writes one valid
+  document.** Each wrote one complete document per target into one stream:
+  back-to-back JSON documents that no strict parser accepts, and one HTML
+  document per target in one file. `docs/cnsa-2.0-compliance.md` and the
+  README show these commands. SARIF now writes one log with one run per target
+  in input order, each naming its target in `properties.target`. CBOM writes
+  one CycloneDX 1.6 BOM with the components of every target: each target is a
+  service with bom-ref `service-<target>`, whose `dependencies` entry lists that
+  target's components, and whether it was reached and its policy verdict are
+  in the service's `properties`. `metadata.properties` gives the counts of
+  targets reached and not reached. HTML writes one page with a linked list of
+  the targets and one section per target, with the section ids made unique.
+  Measured on csnp.org and example.com: the SARIF and CBOM files parse with
+  `json.loads`, the CBOM's 42 bom-refs are unique and every dependency
+  reference resolves, and the HTML has one `html` and one `body` element and
+  no repeated id. The tests scan two local servers and one target that fails,
+  and check each format against the CycloneDX enums vendored in testdata.
+  Observed with the old loop put back: all three fail.
+- **`--connect-to ""` is refused.** An empty value, often an unset shell
+  variable, was read as the flag being absent, and the scan looked the name up,
+  which is what the flag exists to prevent. It now fails with
+  `--connect-to: the value is empty`. Observed with the check removed: the test
+  records a lookup of the target.
+- **The CI lint job lints, and fails on a finding** (issue #39). It ran
+  golangci-lint `latest`, which resolved to v1.64.8, built with go1.24, which
+  refuses this go 1.25 module and exits 3, and `continue-on-error` reported the
+  step as passed. The job now runs golangci-lint v2.12.2 through
+  `golangci/golangci-lint-action` v9.3.0, pinned by commit SHA, without
+  `continue-on-error`. `actionlint` reports no issues on the workflow.
 - The policy result now appears in every output format, not only in text and
   JSON. A scan with `--policy` or `--policy-file` exited 2 with "policy not
   satisfied", and the SARIF, HTML or CBOM file it wrote did not name the
@@ -463,6 +541,22 @@ field out.
   EOF; it now gives one after each alert value and after the server closes the
   connection. By default and with `GODEBUG=tlsmlkem=0` alone, the groups listed
   and named are unchanged.
+
+### Known issues
+
+- **A scan that receives no certificate still grades one and exits 0**
+  (issue #48). Scans of some badssl.com hosts sometimes return no certificate,
+  for a cause not yet confirmed. The report then has no certificate, the
+  certificate dimension scores 0 of 25 with no scan warning, and the quantum
+  section reports a certificate risk for a certificate it never received. The fix touches the grade, the quantum assessment, the CNSA 2.0
+  timeline and the policy rules, so it is planned for 0.5.1.
+
+### Notes for anyone reading the tests
+
+- The test that scans a zone-scoped link-local address
+  (`internal/scanner/zone_scoped_target_test.go`) skips where the machine has
+  no link-local IPv6 address that accepts a listener and carries bytes. That
+  includes the Linux CI runners, so CI does not run it.
 
 ## [0.4.1] - 2026-08-05
 

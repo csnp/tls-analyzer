@@ -150,6 +150,10 @@ type CryptoService struct {
 	Name        string   `json:"name"`
 	Endpoints   []string `json:"endpoints,omitempty"`
 	Description string   `json:"description,omitempty"`
+	// Properties carries per-target facts in a batch CBOM, such as whether the
+	// target was reached and its policy verdict, which a single-target CBOM
+	// keeps in metadata.properties.
+	Properties []CBOMProperty `json:"properties,omitempty"`
 }
 
 // CBOMDependency represents dependencies between components.

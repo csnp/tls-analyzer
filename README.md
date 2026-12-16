@@ -260,7 +260,11 @@ A byte order mark at the start of the file is ignored. An IPv6 link-local
 address keeps its zone, as in `[fe80::1%en0]:8443`, when the zone is an
 interface name or number. With `--format json`, a run given more than one
 target prints an array, also when the file names one target on several lines,
-and a run given one target prints one object.
+and a run given one target prints one object. The other formats also write a
+batch as one document: `--format sarif` writes one SARIF log with a run per
+target, `--format cbom` writes one CycloneDX BOM with a service per target that
+depends on that target's components, and `--format html` writes one page with a
+section per target.
 
 ```bash
 # Create targets file

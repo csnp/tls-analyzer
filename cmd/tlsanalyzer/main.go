@@ -446,6 +446,14 @@ func runScan(cmd *cobra.Command, args []string) (runErr error) {
 		SkipQuantum:    skipQuantum,
 		SkipCNSA2:      skipCNSA2,
 	}
+	// An empty value given on purpose is refused rather than read as the flag
+	// being absent. "--connect-to """, often an unset shell variable, used to
+	// fall back to a name lookup without a word, which is the one thing the
+	// flag exists to prevent.
+	if cmd.Flags().Changed("connect-to") && connectTo == "" {
+		return errors.New("--connect-to: the value is empty. Give one IPv4 or IPv6 address, " +
+			"for example: --connect-to 192.0.2.10, or leave the flag out to look the name up")
+	}
 	if connectTo != "" {
 		// One address is one host, so it cannot stand in for every line of a
 		// targets file.
@@ -654,6 +662,15 @@ func scanBatchTargets(ctx context.Context, scan scanFunc, policyEval *analyzer.P
 	}
 
 	rep := createReporter()
+	// SARIF, CBOM and HTML write the whole batch as one document. One document
+	// per target, back to back, was invalid JSON for SARIF and CBOM and five
+	// HTML documents in one file for HTML.
+	if batchRep, ok := rep.(reporter.BatchReporter); ok {
+		if err := batchRep.ReportBatch(output, results); err != nil {
+			return err
+		}
+		return batchOutcome(results)
+	}
 	for _, result := range results {
 		if err := rep.Report(output, result); err != nil {
 			return err

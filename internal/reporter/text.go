@@ -274,6 +274,17 @@ func (r *TextReporter) printGrade(w *strings.Builder, grade types.Grade) {
 	case !grade.VulnerabilitiesAssessed:
 		basis = r.color(colorYellow, "  upper bound, vulnerability checks skipped")
 	}
+	// A certificate check that did not run is scored as failed, so the score
+	// is the lowest that any outcome of that check would give. Without this a
+	// pinned scan on macOS, which does not verify the chain, graded a chain no
+	// trust store holds A where the unpinned scan graded it D.
+	if note := unverifiedNote(grade); note != "" {
+		if basis == "" {
+			basis = r.color(colorYellow, "  "+note)
+		} else {
+			basis += r.color(colorYellow, "; "+note)
+		}
+	}
 
 	fmt.Fprintf(w, "  TLS Security:     %s  (%d/100)%s\n",
 		r.color(letterColor+colorBold, fmt.Sprintf("%-3s", grade.Letter)),
@@ -323,11 +334,31 @@ func (r *TextReporter) printScoreReconciliation(w *strings.Builder, grade types.
 	}
 	fmt.Fprintf(w, "    %-*s%s\n", labelWidth, "Vulnerability penalty", penalty)
 
+	if len(grade.UnverifiedChecks) > 0 {
+		counted := "none  (vulnerability checks skipped, so a failure raises no finding)"
+		if grade.UnverifiedPenalty > 0 {
+			counted = fmt.Sprintf("-%d  (%s, each scored as a failed check)",
+				grade.UnverifiedPenalty, strings.Join(grade.UnverifiedChecks, ", "))
+		}
+		fmt.Fprintf(w, "    %-*s%s\n", labelWidth, "Checks not run, counted as failed", counted)
+	}
+
 	final := fmt.Sprintf("%d/100", grade.Score)
 	if grade.PenaltyFloored {
 		final += "  (the penalty exceeded the subtotal, so the score is held at 0)"
 	}
 	fmt.Fprintf(w, "    %-*s%s\n", labelWidth, "TLS Security score", final)
+}
+
+// unverifiedNote is the headline note for a grade that scored certificate
+// checks that did not run as failed, or "" when every check ran. The text and
+// HTML reports share it.
+func unverifiedNote(grade types.Grade) string {
+	if len(grade.UnverifiedChecks) == 0 {
+		return ""
+	}
+	return "lower bound: " + strings.Join(grade.UnverifiedChecks, " and ") +
+		" not verified, scored as failed"
 }
 
 // describePenalties renders the per-severity deduction, for example

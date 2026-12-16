@@ -26,8 +26,84 @@ func (r *CBOMReporter) Format() string {
 	return "cbom"
 }
 
-func (r *CBOMReporter) generateCBOM(result *types.ScanResult) types.CryptoBOM {
-	cbom := types.CryptoBOM{
+// ReportBatch writes the results of several targets as one CycloneDX BOM.
+//
+// CycloneDX allows one BOM per document, and batch mode wrote one complete BOM
+// per target back to back, which no JSON parser accepts as one document. The
+// components of every target are merged here. Each target is a service whose
+// bom-ref is "service-" and the target, every component's bom-ref already
+// carries its target, and a dependency entry ties each reached service to its
+// components. The facts a single-target BOM keeps in metadata.properties,
+// whether the target was reached and its policy verdict, are on that target's
+// service instead.
+func (r *CBOMReporter) ReportBatch(w io.Writer, results []*types.ScanResult) error {
+	version := ""
+	if len(results) > 0 && results[0] != nil {
+		version = results[0].ScannerVersion
+	}
+	cbom := cbomShell(version, &types.CBOMComponent{
+		Type: "application",
+		Name: fmt.Sprintf("tlsanalyzer batch scan of %d targets", len(results)),
+	})
+
+	reached, unreached := 0, 0
+	for _, result := range results {
+		if result == nil {
+			continue
+		}
+		service := types.CryptoService{
+			BOMRef:      "service-" + result.Target,
+			Name:        result.Target,
+			Description: "TLS-enabled service",
+		}
+		if targetWasNeverReached(result) {
+			unreached++
+			service.Description = "Target not scanned; nothing was measured"
+			service.Properties = []types.CBOMProperty{
+				{Name: "qramm:targetReached", Value: "false"},
+				{Name: "qramm:scanError", Value: result.Error},
+			}
+			cbom.Services = append(cbom.Services, service)
+			continue
+		}
+		reached++
+		service.Endpoints = []string{serviceEndpoint(result)}
+		service.Properties = []types.CBOMProperty{
+			{Name: "qramm:targetReached", Value: "true"},
+			{Name: "qramm:scanTimestamp", Value: result.Timestamp.Format(time.RFC3339)},
+		}
+		if pr := result.PolicyResult; pr != nil {
+			service.Properties = append(service.Properties, policyProperties(pr)...)
+		}
+		cbom.Services = append(cbom.Services, service)
+
+		components := r.targetComponents(result)
+		refs := make([]string, 0, len(components))
+		seen := make(map[string]bool, len(components))
+		for _, c := range components {
+			if !seen[c.BOMRef] {
+				seen[c.BOMRef] = true
+				refs = append(refs, c.BOMRef)
+			}
+		}
+		cbom.Components = append(cbom.Components, components...)
+		cbom.Dependencies = append(cbom.Dependencies, types.CBOMDependency{
+			Ref: service.BOMRef, DependsOn: refs,
+		})
+	}
+
+	cbom.Metadata.Properties = []types.CBOMProperty{
+		{Name: "qramm:targets", Value: strconv.Itoa(len(results))},
+		{Name: "qramm:targetsReached", Value: strconv.Itoa(reached)},
+		{Name: "qramm:targetsNotReached", Value: strconv.Itoa(unreached)},
+		{Name: "qramm:inventoryComplete", Value: strconv.FormatBool(unreached == 0)},
+	}
+	return WriteJSON(w, cbom, "  ")
+}
+
+// cbomShell returns a BOM with its header and metadata and no inventory.
+func cbomShell(scannerVersion string, subject *types.CBOMComponent) types.CryptoBOM {
+	return types.CryptoBOM{
 		BOMFormat:    "CycloneDX",
 		SpecVersion:  "1.6",
 		SerialNumber: "urn:uuid:" + uuid.New().String(),
@@ -38,18 +114,53 @@ func (r *CBOMReporter) generateCBOM(result *types.ScanResult) types.CryptoBOM {
 				{
 					Vendor:  "CSNP",
 					Name:    "qramm-tls-analyzer",
-					Version: result.ScannerVersion,
+					Version: scannerVersion,
 				},
 			},
-			Component: &types.CBOMComponent{
-				Type:    "application",
-				Name:    result.Target,
-				Version: result.Timestamp.Format(time.RFC3339),
-			},
+			Component: subject,
 		},
 		Components:   make([]types.CryptoComponent, 0),
 		Dependencies: make([]types.CBOMDependency, 0),
 	}
+}
+
+// serviceEndpoint is the target's URL. net.JoinHostPort puts an IPv6 address
+// in brackets, and url.URL writes the % before a zone as %25. Written from host
+// and port with "https://%s:%d", ::1 came out as https://::1:8443, where the
+// port reads as part of the address.
+func serviceEndpoint(result *types.ScanResult) string {
+	endpoint := url.URL{Scheme: "https", Host: net.JoinHostPort(result.Host, strconv.Itoa(result.Port))}
+	return endpoint.String()
+}
+
+// targetComponents lists the cryptographic assets measured on one target.
+func (r *CBOMReporter) targetComponents(result *types.ScanResult) []types.CryptoComponent {
+	var components []types.CryptoComponent
+	for _, p := range result.Protocols {
+		if p.Supported {
+			components = append(components, r.protocolComponent(p, result.Target))
+		}
+	}
+	for _, cs := range result.CipherSuites {
+		components = append(components, r.cipherComponent(cs, result.Target))
+	}
+	for _, ke := range result.KeyExchanges {
+		components = append(components, r.keyExchangeComponent(ke, result.Target))
+	}
+	if result.Certificate != nil {
+		components = append(components,
+			r.certificateComponent(result.Certificate, result.Target),
+			r.publicKeyComponent(result.Certificate, result.Target))
+	}
+	return components
+}
+
+func (r *CBOMReporter) generateCBOM(result *types.ScanResult) types.CryptoBOM {
+	cbom := cbomShell(result.ScannerVersion, &types.CBOMComponent{
+		Type:    "application",
+		Name:    result.Target,
+		Version: result.Timestamp.Format(time.RFC3339),
+	})
 
 	// A target that produced no measurements gets no inventory.
 	//
@@ -67,43 +178,15 @@ func (r *CBOMReporter) generateCBOM(result *types.ScanResult) types.CryptoBOM {
 		return cbom
 	}
 
-	// Add service. The endpoint is a URL: net.JoinHostPort puts an IPv6 address
-	// in brackets, and url.URL writes the % before a zone as %25. Written from
-	// host and port with "https://%s:%d", ::1 came out as https://::1:8443,
-	// where the port reads as part of the address.
-	endpoint := url.URL{Scheme: "https", Host: net.JoinHostPort(result.Host, strconv.Itoa(result.Port))}
 	cbom.Services = []types.CryptoService{
 		{
 			BOMRef:      "service-" + result.Target,
 			Name:        result.Target,
-			Endpoints:   []string{endpoint.String()},
+			Endpoints:   []string{serviceEndpoint(result)},
 			Description: "TLS-enabled service",
 		},
 	}
-
-	// Add protocols
-	for _, p := range result.Protocols {
-		if p.Supported {
-			cbom.Components = append(cbom.Components, r.protocolComponent(p, result.Target))
-		}
-	}
-
-	// Add cipher suites
-	for _, cs := range result.CipherSuites {
-		cbom.Components = append(cbom.Components, r.cipherComponent(cs, result.Target))
-	}
-
-	// Add key exchanges
-	for _, ke := range result.KeyExchanges {
-		cbom.Components = append(cbom.Components, r.keyExchangeComponent(ke, result.Target))
-	}
-
-	// Add certificate
-	if result.Certificate != nil {
-		cbom.Components = append(cbom.Components,
-			r.certificateComponent(result.Certificate, result.Target),
-			r.publicKeyComponent(result.Certificate, result.Target))
-	}
+	cbom.Components = append(cbom.Components, r.targetComponents(result)...)
 
 	// The policy verdict, beside the inventory it was reached from. A scan run
 	// with --policy exits 2 on a violation, and the CBOM it wrote said nothing

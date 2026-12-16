@@ -54,6 +54,7 @@ func (r *HTMLReporter) Report(w io.Writer, result *types.ScanResult) error {
 		// Shared with the text reporter so the two cannot describe the same
 		// deduction differently.
 		"describePenalties": describePenalties,
+		"unverifiedNote":    unverifiedNote,
 		// The certificate verdict words and negotiatedLabel below are shared
 		// the same way, and so are policyStatus, the milestone legend and
 		// marks, and the CNSA 2.0 finding rows with their counts and
@@ -110,6 +111,108 @@ func (r *HTMLReporter) reportUnreached(w io.Writer, result *types.ScanResult) er
 		return fmt.Errorf("failed to parse template: %w", err)
 	}
 	return tmpl.Execute(w, result)
+}
+
+// ReportBatch writes the results of several targets as one HTML document,
+// with one section per target in the order given and a list of links to them
+// at the top. Batch mode wrote one complete HTML document per target into one
+// file, which is not a valid HTML document.
+//
+// Each target's page is rendered as it is for a single target, and the inside
+// of its body becomes an article here. The ids each page gives its sections
+// are prefixed with the article's id, so no id repeats. html/template escapes
+// every quote in text it draws from a result, so the id attributes it finds
+// are the template's own.
+func (r *HTMLReporter) ReportBatch(w io.Writer, results []*types.ScanResult) error {
+	var body strings.Builder
+	var index strings.Builder
+	for i, result := range results {
+		if result == nil {
+			continue
+		}
+		var page strings.Builder
+		if err := r.Report(&page, result); err != nil {
+			return err
+		}
+		inner, err := pageBody(page.String())
+		if err != nil {
+			return err
+		}
+		id := fmt.Sprintf("target-%d", i+1)
+		inner = strings.ReplaceAll(inner, ` id="`, ` id="`+id+`-`)
+		class := "target-report"
+		status := ""
+		if targetWasNeverReached(result) {
+			class += " not-scanned"
+			status = " (not scanned)"
+		}
+		target := template.HTMLEscapeString(sanitizedForText(result).Target)
+		fmt.Fprintf(&index, "                <li><a href=\"#%s\">%s</a>%s</li>\n", id, target, status)
+		fmt.Fprintf(&body, "    <article class=\"%s\" id=\"%s\">\n%s\n    </article>\n", class, id, inner)
+	}
+
+	style, err := pageStyle(htmlTemplate)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QRAMM TLS Analysis Report - %d targets</title>
+    <style>%s
+        .batch-index { max-width: 1200px; margin: 0 auto 2rem auto; }
+        .batch-index ul { margin: 0.5rem 0 0 1.25rem; }
+        .batch-index a { color: var(--color-quantum); }
+        .target-report { display: block; margin-bottom: 3rem; }
+        .not-scanned h2 { color: var(--color-bad); }
+        .not-scanned .reason {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 0.9rem;
+            background: var(--color-bg);
+            border: 1px solid var(--color-border);
+            border-radius: 8px;
+            padding: 1rem;
+            overflow-x: auto;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+    </style>
+</head>
+<body>
+    <nav class="batch-index" aria-label="Targets">
+        <section>
+            <h2>Targets in this report</h2>
+            <ul>
+%s            </ul>
+        </section>
+    </nav>
+%s</body>
+</html>
+`, len(results), style, index.String(), body.String())
+	return err
+}
+
+// pageBody returns what is between the body tags of a rendered page.
+func pageBody(page string) (string, error) {
+	start := strings.Index(page, "<body>")
+	end := strings.LastIndex(page, "</body>")
+	if start < 0 || end < start {
+		return "", fmt.Errorf("rendered page has no body")
+	}
+	return strings.TrimSpace(page[start+len("<body>") : end]), nil
+}
+
+// pageStyle returns the style sheet of a page template, which holds no
+// template actions.
+func pageStyle(page string) (string, error) {
+	start := strings.Index(page, "<style>")
+	end := strings.Index(page, "</style>")
+	if start < 0 || end < start {
+		return "", fmt.Errorf("page template has no style sheet")
+	}
+	return strings.TrimRight(page[start+len("<style>"):end], " \n"), nil
 }
 
 // Format returns the format name.
@@ -317,6 +420,13 @@ const htmlTemplate = `<!DOCTYPE html>
         .grade-score {
             font-size: 0.9rem;
             color: var(--color-text-dim);
+        }
+
+        .grade-note {
+            font-size: 0.8rem;
+            color: var(--color-warn);
+            max-width: 16rem;
+            margin-top: 0.5rem;
         }
 
         .grade-a { color: var(--color-good); border-color: var(--color-good); }
@@ -592,6 +702,7 @@ const htmlTemplate = `<!DOCTYPE html>
                 <div class="grade-label">TLS Security</div>
                 <div class="grade-letter">{{.Grade.Letter}}</div>
                 <div class="grade-score">{{.Grade.Score}}/100</div>
+                {{with unverifiedNote .Grade}}<div class="grade-note">{{.}}</div>{{end}}
             </div>
             <div class="grade-box quantum-grade">
                 <div class="grade-label">Quantum Readiness</div>
@@ -640,6 +751,17 @@ const htmlTemplate = `<!DOCTYPE html>
                         <td data-label="Details">No vulnerability findings deducted points.</td>
                         {{end}}
                     </tr>
+                    {{if .Grade.UnverifiedChecks}}
+                    <tr>
+                        <td data-label="Category"><strong>Checks not run, counted as failed</strong></td>
+                        {{if .Grade.UnverifiedPenalty}}
+                        <td data-label="Score"><strong>-{{.Grade.UnverifiedPenalty}}</strong></td>
+                        {{else}}
+                        <td data-label="Score"><strong>none</strong></td>
+                        {{end}}
+                        <td data-label="Details">{{range $i, $c := .Grade.UnverifiedChecks}}{{if $i}}, {{end}}{{$c}}{{end}}: not verified, so each is scored as a failed check and the score is a lower bound.</td>
+                    </tr>
+                    {{end}}
                     <tr>
                         <td data-label="Category"><strong>TLS Security score</strong></td>
                         <td data-label="Score"><strong>{{.Grade.Score}}/100</strong></td>

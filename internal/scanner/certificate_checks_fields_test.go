@@ -222,9 +222,13 @@ func TestScoreCertificateZeroOnAFailedCheck(t *testing.T) {
 		{"name failed", types.CheckFailed, types.CheckPassed, true},
 		{"chain failed", types.CheckPassed, types.CheckFailed, true},
 		{"both failed", types.CheckFailed, types.CheckFailed, true},
-		{"name not performed", types.CheckNotPerformed, types.CheckPassed, false},
-		{"chain not performed", types.CheckPassed, types.CheckNotPerformed, false},
-		{"neither performed", types.CheckNotPerformed, types.CheckNotPerformed, false},
+		{"name not performed", types.CheckNotPerformed, types.CheckPassed, true},
+		{"chain not performed", types.CheckPassed, types.CheckNotPerformed, true},
+		{"neither performed", types.CheckNotPerformed, types.CheckNotPerformed, true},
+		// A check that did not run scores as a failed one, so a scan that
+		// could not look never grades above one that did.
+		{"name failed, chain not performed", types.CheckFailed, types.CheckNotPerformed, true},
+		{"unset states", "", "", true},
 	}
 
 	for _, tc := range cases {
@@ -242,7 +246,7 @@ func TestScoreCertificateZeroOnAFailedCheck(t *testing.T) {
 					"points in the dimension that describes it", score)
 			}
 			if !tc.wantZero && score == 0 {
-				t.Fatalf("score = %d, want above 0: nothing about this certificate failed", score)
+				t.Fatalf("score = %d, want above 0: both checks ran and passed", score)
 			}
 		})
 	}

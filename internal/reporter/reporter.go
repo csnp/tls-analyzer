@@ -16,6 +16,15 @@ type Reporter interface {
 	Format() string
 }
 
+// BatchReporter is implemented by the formats that write the results of
+// several targets as one document. A SARIF log holds several runs, a CycloneDX
+// BOM can merge the inventories, and one HTML page can hold several sections;
+// writing one complete document per target into one stream produced a file
+// that is not valid in any of the three.
+type BatchReporter interface {
+	ReportBatch(w io.Writer, results []*types.ScanResult) error
+}
+
 // Format represents supported output formats.
 type Format string
 

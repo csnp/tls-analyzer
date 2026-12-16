@@ -184,3 +184,24 @@ func TestConnectToRefusesWhatIsNotOneAddress(t *testing.T) {
 		t.Errorf("a refused --connect-to still looked up %d names", len(names))
 	}
 }
+
+// "--connect-to """, often an unset shell variable, fell back to a name
+// lookup without a word. An empty value given on purpose is refused, and
+// nothing is looked up. Observed to fail with the Changed check removed: the
+// scan looked up connect-to-test.invalid.
+func TestConnectToRefusesAnEmptyValue(t *testing.T) {
+	recorder := installLookupRecorder(t, nil)
+
+	for _, args := range [][]string{
+		{"connect-to-test.invalid", "--connect-to", ""},
+		{"connect-to-test.invalid", "--connect-to="},
+	} {
+		run := executeCLI(t, args...)
+		if run.err == nil || !strings.Contains(run.err.Error(), "--connect-to: the value is empty") {
+			t.Errorf("%q was not refused as empty: %v", args, run.err)
+		}
+	}
+	if names := recorder.calls(); len(names) > 0 {
+		t.Errorf("an empty --connect-to still looked up %d names: %v", len(names), names)
+	}
+}

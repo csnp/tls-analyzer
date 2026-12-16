@@ -61,8 +61,14 @@ jobs:
           flags: unittests
         continue-on-error: true
 
+  # golangci-lint v1 is built with go1.24 and refuses this go 1.25 module
+  # (exit 3), which continue-on-error hid, so the job passed without linting
+  # (issue #39). The action is pinned by commit SHA (v9.3.0) and the linter by
+  # version, and a lint finding fails the job.
   golangci-lint:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -72,8 +78,7 @@ jobs:
           go-version: '1.25'
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v4
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: latest
+          version: v2.12.2
           args: --timeout=5m
-        continue-on-error: true
