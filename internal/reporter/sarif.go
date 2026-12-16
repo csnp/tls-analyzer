@@ -260,6 +260,27 @@ func (r *SARIFReporter) buildRules(result *types.ScanResult) []sarifRule {
 		})
 	}
 
+	// A certificate check that did not run, which the grade counts as failed.
+	// Without these a pinned scan of an untrusted chain on macOS or Windows
+	// produced no results at all. See unverifiedCheck.
+	for _, c := range unverifiedChecks(result) {
+		if ruleMap[c.RuleID] {
+			continue
+		}
+		ruleMap[c.RuleID] = true
+		rules = append(rules, sarifRule{
+			ID:               c.RuleID,
+			Name:             c.Name,
+			ShortDescription: sarifMessage{Text: c.Name},
+			FullDescription:  sarifMessage{Text: c.Text()},
+			Help:             sarifMessage{Text: unverifiedCheckHelp},
+			DefaultConfig:    sarifRuleConfig{Level: unverifiedCheckLevel},
+			Properties: sarifProperties{
+				Tags: []string{"security", "tls", "certificate"},
+			},
+		})
+	}
+
 	// Add quantum risk rule if applicable.
 	//
 	// Assessed is checked first because an assessment that did not run leaves a
@@ -294,6 +315,23 @@ func (r *SARIFReporter) buildResults(result *types.ScanResult) []sarifResult {
 			RuleID:  v.ID,
 			Level:   severityToSARIF(v.Severity),
 			Message: sarifMessage{Text: v.Description},
+			Locations: []sarifLocation{
+				{
+					PhysicalLocation: sarifPhysicalLocation{
+						ArtifactLocation: sarifArtifactLocation{
+							URI: result.Target,
+						},
+					},
+				},
+			},
+		})
+	}
+
+	for _, c := range unverifiedChecks(result) {
+		results = append(results, sarifResult{
+			RuleID:  c.RuleID,
+			Level:   unverifiedCheckLevel,
+			Message: sarifMessage{Text: c.Text()},
 			Locations: []sarifLocation{
 				{
 					PhysicalLocation: sarifPhysicalLocation{
@@ -446,6 +484,12 @@ func policyNotEstablishedText(pr *types.PolicyResult) string {
 	}
 	return text + " The evaluation is not marked complete."
 }
+
+// unverifiedCheckLevel is the SARIF level of a certificate check that did not
+// run. The grade counts such a check as failed, and a failed name or chain
+// check raises a HIGH finding (CERT_NAME_MISMATCH, CERT_CHAIN_UNTRUSTED), which
+// is reported at error level.
+var unverifiedCheckLevel = severityToSARIF(types.SeverityHigh)
 
 func severityToSARIF(sev types.Severity) string {
 	switch sev {

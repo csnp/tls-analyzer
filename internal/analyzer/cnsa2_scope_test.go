@@ -15,9 +15,11 @@ import (
 const textSeparator = "───────────────────────────────────────────────────────────────"
 
 // hybridPQCWithWeakSuitesStillOffered is the configuration that produced two
-// opposite CNSA 2.0 verdicts in one report: a hybrid ML-KEM group is available,
-// which satisfies the timeline milestone, while 128-bit and non-forward-secret
-// suites are also still accepted, which the policy counts as violations.
+// opposite CNSA 2.0 verdicts in one report: ML-KEM-1024 key exchange and an
+// AES-256 suite are available, which satisfies the timeline milestone, while
+// 128-bit and non-forward-secret suites are also still accepted, which the
+// policy counts as violations. The fixture named X25519MLKEM768 until 0.5.0,
+// when a hybrid ML-KEM-768 group stopped counting as CNSA 2.0 approved.
 func hybridPQCWithWeakSuitesStillOffered() *types.ScanResult {
 	return &types.ScanResult{
 		Target: "mixed.example",
@@ -26,7 +28,7 @@ func hybridPQCWithWeakSuitesStillOffered() *types.ScanResult {
 			{Version: "TLS 1.2", Supported: true},
 		},
 		KeyExchanges: []types.KeyExchange{
-			{Name: "X25519MLKEM768", Type: "hybrid", PQCAlgorithm: "ML-KEM-768", QuantumSafe: true, Negotiated: true},
+			{Name: "MLKEM1024", Type: "pqc", PQCAlgorithm: "ML-KEM-1024", QuantumSafe: true, Negotiated: true},
 			{Name: "X25519", Type: "classical"},
 		},
 		CipherSuites: []types.CipherSuite{
@@ -169,7 +171,7 @@ func TestNewNSSMilestoneRequiresA256BitSuite(t *testing.T) {
 	withAES256 := hybridPQCWithWeakSuitesStillOffered()
 	compliant := findMilestone(t, NewCNSA2Analyzer().Analyze(withAES256), "New NSS Systems")
 	if compliant.Status != "compliant" {
-		t.Errorf("a server offering a 256-bit suite and a hybrid ML-KEM group is reported %q, "+
+		t.Errorf("a server offering an AES-256 suite and ML-KEM-1024 is reported %q, "+
 			"so the milestone can no longer be met", compliant.Status)
 	}
 }

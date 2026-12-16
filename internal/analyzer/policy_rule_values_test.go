@@ -234,9 +234,12 @@ func TestPreviouslyUnevaluatedRulesNowFire(t *testing.T) {
 				RequiredSignatureAlgorithms: []string{"ECDSA-SHA256"}}},
 		},
 		{
+			// secp521r1 is a group the scanner offers, so its absence is
+			// measured. ML-KEM-1024 was used here until 0.5.0; the scanner
+			// cannot offer pure MLKEM1024, so that rule is now not evaluated.
 			name: "quantum.requiredKeyExchangeAlgorithms not met",
 			rules: types.PolicyRules{Quantum: types.QuantumRules{
-				RequiredKeyExchangeAlgorithms: []string{"ML-KEM-1024"}}},
+				RequiredKeyExchangeAlgorithms: []string{"secp521r1"}}},
 			wantViolation: "quantum.requiredKeyExchangeAlgorithms",
 		},
 		{

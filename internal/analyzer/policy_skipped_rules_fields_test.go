@@ -61,8 +61,14 @@ func TestASkippedRuleDoesNotRaiseTheScoreSilently(t *testing.T) {
 	e := NewPolicyEvaluator()
 	policy, _ := e.GetPolicy("cnsa-2.0-2035")
 
-	measured := e.Evaluate(scanWithQuantumAssessment(10), policy)
-	skipped := e.Evaluate(scanWithoutQuantumAssessment(), policy)
+	// ML-KEM-1024 key exchange, which the policy requires from 0.5.0, so the
+	// score is not floored at zero by violations this test is not about.
+	mlkem := []types.KeyExchange{{Name: "MLKEM1024", Type: "pqc", PQCAlgorithm: "ML-KEM-1024"}}
+	measuredScan, skippedScan := scanWithQuantumAssessment(10), scanWithoutQuantumAssessment()
+	measuredScan.KeyExchanges, skippedScan.KeyExchanges = mlkem, mlkem
+
+	measured := e.Evaluate(measuredScan, policy)
+	skipped := e.Evaluate(skippedScan, policy)
 
 	if skipped.Score <= measured.Score {
 		t.Fatalf("skipped score %d is not above measured score %d, so this fixture no longer "+
@@ -84,7 +90,13 @@ func TestAMeasuredZeroIsStillAFailure(t *testing.T) {
 	e := NewPolicyEvaluator()
 	policy, _ := e.GetPolicy("cnsa-2.0-2035")
 
-	pr := e.Evaluate(scanWithQuantumAssessment(0), policy)
+	// The policy requires MLKEM1024, which the scanner cannot offer, so a scan
+	// that did not observe it leaves the key exchange rules not evaluated. This
+	// scan observed it, so every rule is evaluated and the verdict can be
+	// complete.
+	scan := scanWithQuantumAssessment(0)
+	scan.KeyExchanges = []types.KeyExchange{{Name: "MLKEM1024", Type: "pqc", PQCAlgorithm: "ML-KEM-1024"}}
+	pr := e.Evaluate(scan, policy)
 
 	v := findViolation(pr, "quantum.minQuantumScore")
 	if v == nil {

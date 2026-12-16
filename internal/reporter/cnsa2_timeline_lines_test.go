@@ -121,7 +121,9 @@ func TestAMilestonePastItsDeadlineSaysSo(t *testing.T) {
 
 // TestRepeatedAlgorithmStatusLinesAreCountedOnce is the reproduction of the
 // second defect, with the findings of the report: 8 approved and 9
-// transitional AES suites, and one ChaCha20 suite.
+// not-approved AES suites, and one ChaCha20 suite. The report read
+// "transitional" for the 128-bit AES suites and "approved" for ChaCha20 until
+// 0.5.0; CNSA 2.0 approves neither.
 func TestRepeatedAlgorithmStatusLinesAreCountedOnce(t *testing.T) {
 	var findings []types.CNSA2Finding
 	for i := 0; i < 8; i++ {
@@ -129,10 +131,10 @@ func TestRepeatedAlgorithmStatusLinesAreCountedOnce(t *testing.T) {
 			Status: "approved"})
 	}
 	findings = append(findings, types.CNSA2Finding{Category: "symmetric", Algorithm: "ChaCha20",
-		Status: "approved"})
+		Status: "not-approved", Replacement: "AES-256"})
 	for i := 0; i < 9; i++ {
 		findings = append(findings, types.CNSA2Finding{Category: "symmetric", Algorithm: "AES",
-			Status: "transitional", Deadline: "2030", Replacement: "AES-256"})
+			Status: "not-approved", Replacement: "AES-256"})
 	}
 	// The analyzer repeats no other finding, so a repeat of one is counted as
 	// findings rather than as cipher suites, and its replacement is kept.
@@ -148,8 +150,10 @@ func TestRepeatedAlgorithmStatusLinesAreCountedOnce(t *testing.T) {
 	}
 	for _, want := range []string{
 		"[approved    ] symmetric: AES (8 cipher suites)\n",
-		"[approved    ] symmetric: ChaCha20\n",
-		"[transitional] symmetric: AES (9 cipher suites)\n",
+		"[not-approved] symmetric: ChaCha20\n" +
+			"               Replace with: AES-256\n",
+		"[not-approved] symmetric: AES (9 cipher suites)\n" +
+			"               Replace with: AES-256\n",
 		"[deprecated  ] signature-key: RSA (2 findings)\n" +
 			"               Replace with: ML-DSA certificates (when available)\n",
 	} {
@@ -164,8 +168,8 @@ func TestRepeatedAlgorithmStatusLinesAreCountedOnce(t *testing.T) {
 	}
 	for _, want := range []string{
 		"approved</span>: symmetric, AES (8 cipher suites)</li>",
-		"approved</span>: symmetric, ChaCha20</li>",
-		"transitional</span>: symmetric, AES (9 cipher suites)</li>",
+		"not-approved</span>: symmetric, ChaCha20. Replace with AES-256</li>",
+		"not-approved</span>: symmetric, AES (9 cipher suites). Replace with AES-256</li>",
 		"deprecated</span>: signature-key, RSA (2 findings). Replace with ML-DSA certificates (when available)</li>",
 	} {
 		if !strings.Contains(page, want) {

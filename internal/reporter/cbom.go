@@ -72,6 +72,7 @@ func (r *CBOMReporter) ReportBatch(w io.Writer, results []*types.ScanResult) err
 			{Name: "qramm:targetReached", Value: "true"},
 			{Name: "qramm:scanTimestamp", Value: result.Timestamp.Format(time.RFC3339)},
 		}
+		service.Properties = append(service.Properties, unverifiedCheckProperties(result)...)
 		if pr := result.PolicyResult; pr != nil {
 			service.Properties = append(service.Properties, policyProperties(pr)...)
 		}
@@ -192,11 +193,33 @@ func (r *CBOMReporter) generateCBOM(result *types.ScanResult) types.CryptoBOM {
 	// with --policy exits 2 on a violation, and the CBOM it wrote said nothing
 	// about any policy, so the file kept as the record of that run could not
 	// show why it failed.
+	cbom.Metadata.Properties = append(cbom.Metadata.Properties, unverifiedCheckProperties(result)...)
 	if pr := result.PolicyResult; pr != nil {
 		cbom.Metadata.Properties = append(cbom.Metadata.Properties, policyProperties(pr)...)
 	}
 
 	return cbom
+}
+
+// unverifiedCheckProperties records the certificate checks that did not run.
+// The certificate component describes the certificate as received, so without
+// this a CBOM of a pinned scan on macOS or Windows read the same whether or not
+// the chain had been verified.
+func unverifiedCheckProperties(result *types.ScanResult) []types.CBOMProperty {
+	checks := unverifiedChecks(result)
+	if len(checks) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(checks))
+	texts := make([]string, 0, len(checks))
+	for _, c := range checks {
+		names = append(names, c.Check)
+		texts = append(texts, c.Text())
+	}
+	return []types.CBOMProperty{
+		{Name: "qramm:unverifiedChecks", Value: strings.Join(names, ", ")},
+		{Name: "qramm:unverifiedChecksDetail", Value: strings.Join(texts, " ")},
+	}
 }
 
 // policyProperties records a policy verdict as CycloneDX metadata properties.

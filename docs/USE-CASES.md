@@ -6,7 +6,7 @@ belongs to, the standards it follows, and the people and projects it builds on.
 ## Why Quantum Readiness Matters
 
 - **Harvest Now, Decrypt Later (HNDL)**: Adversaries are collecting encrypted data today to decrypt once quantum computers become available
-- **CNSA 2.0 Deadlines**: NSA's timeline requires hybrid PQC for new systems by 2027 and full transition by 2035
+- **CNSA 2.0 Deadlines**: NSA's CNSA 2.0 advisory (September 2022) has web servers support and prefer CNSA 2.0 algorithms by 2025 and use them exclusively by 2033, and expects the transition to be complete by 2035
 - **Long Migration Cycles**: Cryptographic migrations typically take 5-10 years to complete
 - **Regulatory Pressure**: Government agencies and regulated industries must demonstrate quantum readiness
 
@@ -31,7 +31,7 @@ This analyzer is part of the QRAMM open-source toolkit:
 
 ## References
 
-- [NSA CNSA 2.0 Guidance](https://media.defense.gov/2022/Sep/07/2003071834/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS_.PDF) - Commercial National Security Algorithm Suite 2.0
+- [NSA Cybersecurity Advisory "Announcing the Commercial National Security Algorithm Suite 2.0", September 2022](https://media.defense.gov/2022/Sep/07/2003071834/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS_.PDF)
 - [NIST Post-Quantum Cryptography](https://csrc.nist.gov/projects/post-quantum-cryptography) - PQC Standardization
 - [FIPS 203: ML-KEM](https://csrc.nist.gov/pubs/fips/203/final) - Module-Lattice Key Encapsulation
 - [FIPS 204: ML-DSA](https://csrc.nist.gov/pubs/fips/204/final) - Module-Lattice Digital Signatures
@@ -44,6 +44,6 @@ This analyzer is part of the QRAMM open-source toolkit:
 
 - NSA's CNSA 2.0 guidance for post-quantum cryptography standards
 - NIST for PQC algorithm standardization (ML-KEM, ML-DSA, SLH-DSA)
-- The Go team for excellent TLS library support
+- The Go team for the crypto/tls library
 - CycloneDX for the CBOM specification
-- Our amazing contributors and the open-source community
+- Contributors and the open-source community

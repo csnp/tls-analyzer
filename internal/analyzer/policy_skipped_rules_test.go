@@ -103,8 +103,12 @@ func TestRulesReadingMeasuredInputAreStillEvaluatedWithoutTheAssessment(t *testi
 		t.Error("the hybrid key exchange rule was not evaluated against a classical-only " +
 			"key exchange list, which --skip-quantum does not stop the scanner measuring")
 	}
+	// The rule is either failed or, because the policy requires MLKEM1024,
+	// which the scanner cannot offer, listed as not evaluated. Dropping it
+	// silently is the defect.
 	if findViolation(pr, "cipher.requiredKeyExchange") == nil &&
+		findSkippedRule(pr, "cipher.requiredKeyExchange") == nil &&
 		len(policy.Rules.Cipher.RequiredKeyExchange) > 0 {
-		t.Error("the required key exchange rule was not evaluated, though its input is measured")
+		t.Error("the required key exchange rule was neither failed nor listed as not evaluated")
 	}
 }

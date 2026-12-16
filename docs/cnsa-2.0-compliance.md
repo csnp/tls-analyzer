@@ -1,119 +1,157 @@
-# CNSA 2.0 Compliance Guide
+# CNSA 2.0 compliance guide
 
-This guide explains the CNSA 2.0 (Commercial National Security Algorithm Suite 2.0) requirements and how QRAMM TLS Analyzer helps you achieve compliance.
+This guide explains the CNSA 2.0 (Commercial National Security Algorithm Suite 2.0) requirements and how QRAMM TLS Analyzer reports against them.
 
 ## What is CNSA 2.0?
 
 CNSA 2.0 is the NSA's guidance for transitioning to quantum-resistant cryptographic algorithms. It establishes a timeline for adopting post-quantum cryptography (PQC) to protect National Security Systems (NSS) against the future threat of quantum computers.
 
-## Timeline Overview
+## Source
 
-| Milestone | Deadline | Key Requirements |
-|-----------|----------|------------------|
-| **Preparation Phase** | December 2025 | Inventory cryptographic assets, begin PQC integration planning |
-| **New NSS Systems** | January 2027 | ML-KEM for key exchange, ML-DSA/SLH-DSA for signatures |
-| **TLS 1.3 Required** | January 2030 | TLS 1.3 mandatory, hybrid PQC required |
-| **Legacy System Update** | January 2033 | Complete migration of existing systems |
-| **Full PQC Transition** | January 2035 | Pure PQC (no hybrid), classical algorithms retired |
+Every algorithm status in this guide and in the scanner's CNSA 2.0 section is
+taken from the NSA Cybersecurity Advisory "Announcing the Commercial National
+Security Algorithm Suite 2.0" (U/OO/194427-22, PP-22-1338, September 2022,
+Ver. 1.0), Table IV ("CNSA 2.0 algorithms") and Table V ("CNSA 1.0
+algorithms"). The advisory names CRYSTALS-Kyber and CRYSTALS-Dilithium at
+Level V parameters; NIST has since standardized them as ML-KEM-1024 (FIPS 203)
+and ML-DSA-87 (FIPS 204).
 
-## Algorithm Requirements
+## Post-quantum ready is not CNSA 2.0 compliant
 
-### Key Exchange
+The scanner reports two separate verdicts:
 
-| Algorithm | Status | Notes |
-|-----------|--------|-------|
-| ML-KEM-768 | **Approved** | Minimum for new systems by 2027 |
-| ML-KEM-1024 | **Approved** | Higher security level |
-| X25519MLKEM768 | **Approved** | Hybrid for TLS 1.3 |
-| SecP384r1MLKEM1024 | **Approved** | Hybrid for TLS 1.3 |
-| ECDH-P384 | Transitional | Phase out by 2030 |
-| ECDH-P256 | Deprecated | Phase out immediately |
-| RSA-3072+ | Transitional | Phase out by 2030 |
+- **Post-quantum ready** is the quantum grade (Q+, Q, Q-, QV). A hybrid group
+  such as `X25519MLKEM768` protects the key exchange against a future quantum
+  computer and earns Q.
+- **CNSA 2.0 compliant** means every algorithm is one CNSA 2.0 lists. A hybrid
+  group is not: its classical half (X25519, P-256 or P-384) is not a CNSA 2.0
+  algorithm, and ML-KEM-768 is not the approved parameter set. So
+  `X25519MLKEM768` earns Q and is reported `not-approved` in the CNSA 2.0
+  section.
 
-### Digital Signatures
+## Algorithm status
 
-| Algorithm | Status | Notes |
-|-----------|--------|-------|
-| ML-DSA-65 | **Approved** | Module-Lattice Digital Signature |
-| ML-DSA-87 | **Approved** | Higher security level |
-| SLH-DSA-SHA2-128s | **Approved** | Stateless Hash-Based |
-| SLH-DSA-SHAKE-128s | **Approved** | Stateless Hash-Based |
-| ECDSA-P384 | Transitional | Phase out by 2030 |
-| RSA-3072+ | Transitional | Phase out by 2030 |
+The CNSA 2.0 section reports each algorithm with one of these statuses, which
+are the exact strings in the JSON output:
 
-### Symmetric Encryption
+| Status | Meaning |
+|--------|---------|
+| `approved` | Listed in Table IV of the advisory |
+| `transitional` | A CNSA 1.0 algorithm (Table V), acceptable until CNSA 2.0 is required exclusively. For web browsers, servers and cloud services the advisory sets that at 2033 |
+| `not-approved` | Neither CNSA 2.0 nor CNSA 1.0. This includes post-quantum algorithms CNSA 2.0 does not list |
+| `deprecated` | Broken or weak (RC4, 3DES, MD5 or SHA-1 signatures, keys under 128 bits, RSA under 3072 bits) |
+| `prohibited` | Classical key exchange only, with no post-quantum group at all |
 
-| Algorithm | Status | Notes |
-|-----------|--------|-------|
-| AES-256 | **Approved** | Required |
-| AES-128 | Transitional | Phase out by 2030 |
+### Key establishment
 
-### Hash Functions
+| Algorithm | CNSA 2.0 status | Notes |
+|-----------|-----------------|-------|
+| ML-KEM-1024 (`MLKEM1024`) | **Approved** | The only approved key establishment algorithm |
+| ML-KEM-768, ML-KEM-512 | Not approved | Table IV requires Level V parameters |
+| X25519MLKEM768 | Not approved | Post-quantum ready (Q), not CNSA 2.0 compliant |
+| SecP256r1MLKEM768 | Not approved | ML-KEM-768 and P-256 are both outside CNSA 2.0 |
+| SecP384r1MLKEM1024 | Not approved | P-384 ECDH is CNSA 1.0, not CNSA 2.0. The advisory says hybrid solutions "may be allowed or required due to protocol standards, product availability, or interoperability requirements", but does not approve a hybrid group, so the scanner does not report one as approved |
+| ECDH P-384 (`secp384r1`) | Transitional | CNSA 1.0 |
+| X25519, P-256, P-521 | Not approved | Not in CNSA 1.0 or CNSA 2.0 |
 
-| Algorithm | Status | Notes |
-|-----------|--------|-------|
-| SHA-384 | **Approved** | Minimum for new systems |
-| SHA-512 | **Approved** | Preferred |
-| SHA-256 | Transitional | Phase out by 2030 |
-| SHA-1 | **Prohibited** | Never use |
+### Signatures
 
-## CNSA 2.0 Timeline
+| Algorithm | CNSA 2.0 status | Notes |
+|-----------|-----------------|-------|
+| ML-DSA-87 | **Approved** | The only approved general-use signature |
+| ML-DSA-44, ML-DSA-65 | Not approved | Table IV requires Level V parameters |
+| SLH-DSA (any parameter set) | Not approved | Not listed in the advisory |
+| LMS, XMSS | Approved for software and firmware signing only | Not approved for a TLS certificate |
+| ECDSA P-384, RSA 3072 bits or more, with SHA-384 or SHA-512 | Transitional | CNSA 1.0 |
+| ECDSA P-256, Ed25519, SHA-256 signatures | Not approved | Not in CNSA 1.0 or CNSA 2.0 |
+| SHA-1 or MD5 signatures, RSA under 3072 bits | Deprecated | |
 
-The tool tracks compliance against NSA's Commercial National Security Algorithm Suite 2.0 timeline:
+### Symmetric encryption
 
-| Milestone | Deadline | Requirements |
-|-----------|----------|--------------|
-| **Preparation Phase** | Dec 2025 | Begin PQC integration planning, inventory cryptographic assets |
-| **New NSS Systems** | Jan 2027 | ML-KEM for key exchange, ML-DSA/SLH-DSA for signatures, AES-256, SHA-384+ |
-| **TLS 1.3 Required** | Jan 2030 | TLS 1.3 mandatory, hybrid PQC required, RSA/ECDH no longer acceptable |
-| **Legacy System Update** | Jan 2033 | Complete migration of all existing systems, PQC certificates deployed |
-| **Full PQC Transition** | Jan 2035 | Pure PQC (no hybrid required), classical algorithms fully retired |
+| Algorithm | CNSA 2.0 status | Notes |
+|-----------|-----------------|-------|
+| AES-256 (GCM or CBC) | **Approved** | "Use 256-bit keys for all classification levels" |
+| AES-128 | Not approved | |
+| ChaCha20-Poly1305 | Not approved | A 256-bit key, but not AES |
+| 3DES, RC4 | Deprecated | |
 
-### Algorithm Classification
+### Hash functions
 
-| Status | Description | Examples |
-|--------|-------------|----------|
-| **Approved** | CNSA 2.0 approved | ML-KEM-768, ML-KEM-1024, ML-DSA-65, ML-DSA-87, SLH-DSA, AES-256, SHA-384, SHA-512 |
-| **Transitional** | Allowed until deadline | RSA-3072, RSA-4096, ECDSA-P384, ECDH-P384, X25519 (hybrid only), SHA-256 |
-| **Deprecated** | Phase out immediately | RSA-2048, ECDSA-P256, ECDH-P256 |
-| **Prohibited** | Never use | 3DES, RC4, SHA-1, MD5 |
+| Algorithm | CNSA 2.0 status |
+|-----------|-----------------|
+| SHA-384 | **Approved** |
+| SHA-512 | **Approved** |
+| SHA-256, SHA3-384, SHA3-512 | Not approved |
+| SHA-1 | Deprecated |
+
+## Timeline
+
+The scanner tracks five milestones. Their dates are the scanner's model of the
+transition and are not all stated in the advisory. The advisory's own dates for
+web browsers, servers and cloud services are: support and prefer CNSA 2.0 by
+2025, and use CNSA 2.0 exclusively by 2033. Its overall end date for the
+transition is 2035.
+
+| Milestone | Deadline | What the scanner checks |
+|-----------|----------|-------------------------|
+| **Preparation Phase** | December 2025 | Nothing; reported as in progress |
+| **New NSS Systems** | January 2027 | ML-KEM-1024 key exchange and an AES-256 cipher suite. A hybrid ML-KEM-768 group leaves the milestone partial |
+| **TLS 1.3 Required** | January 2030 | TLS 1.3 supported and TLS 1.0 to 1.2 disabled |
+| **Legacy System Update** | January 2033 | A post-quantum certificate |
+| **Full PQC Transition** | January 2035 | A post-quantum certificate |
+
+The scanner cannot offer a pure ML-KEM group, because Go's TLS stack defines
+none, so it never observes ML-KEM-1024 key exchange and the New NSS Systems
+milestone is never reported as met. Confirm pure ML-KEM-1024 support with a
+client that offers it, for example
+`openssl s_client -groups MLKEM1024 -connect example.com:443` with OpenSSL 3.5
+or later.
 
 ## Using TLS Analyzer for CNSA 2.0
 
-### Evaluate Against 2027 Requirements
+The three built-in CNSA 2.0 policies require ML-KEM-1024 key exchange
+(`cipher.requiredKeyExchange: [MLKEM1024]` and
+`quantum.requiredKeyExchangeAlgorithms: [ML-KEM-1024]`) and ban ChaCha20
+(`cipher.bannedAlgorithms: [CHACHA20]`); `minKeySize: 256` removes AES-128.
+The scanner cannot offer pure ML-KEM-1024, so it cannot measure either key
+exchange rule. Both are listed as not evaluated, with the reason, rather than
+failed, so the best verdict under these policies is "compliance not
+established" (exit 2), and a host that breaks a measurable rule is reported
+non-compliant. Before 0.5.0 they accepted `X25519MLKEM768`, ML-KEM-768 and
+ChaCha20-Poly1305, so a run that passed with 0.4.1 now exits 2 at best.
+
+### Evaluate against 2027 requirements
 
 ```bash
 tlsanalyzer example.com --policy cnsa-2.0-2027
 ```
 
 This checks:
-- ML-KEM hybrid key exchange is available
-- AES-256 cipher suites are negotiated
-- SHA-384+ hash functions are used
-- TLS 1.2+ is supported
+- ML-KEM-1024 key exchange is available
+- Every cipher suite has a key of 256 bits or more, forward secrecy, and no ChaCha20
+- TLS 1.3 is supported
+- The certificate key is RSA 3072 bits or more, or ECC 384 bits or more
+- A hybrid or post-quantum key exchange is available and the quantum readiness score is at least 50
 
-### Evaluate Against 2030 Requirements
+### Evaluate against 2030 requirements
 
 ```bash
 tlsanalyzer example.com --policy cnsa-2.0-2030
 ```
 
-This checks:
-- TLS 1.3 is required
-- Hybrid PQC key exchange is mandatory
-- RSA/ECDH without PQC is rejected
-- All deprecated algorithms are banned
+This checks the 2027 rules, with TLS 1.3 only (TLS 1.0 to 1.2 banned) and a
+quantum readiness score of at least 70.
 
-### Evaluate Against 2035 Requirements
+### Evaluate against 2035 requirements
 
 ```bash
 tlsanalyzer example.com --policy cnsa-2.0-2035
 ```
 
-This checks:
-- Pure PQC key exchange (no hybrid required)
-- ML-DSA certificates are used
-- All classical algorithms are retired
+This checks the cipher and key exchange rules above, an ML-DSA-87 certificate
+signature, a certificate key of RSA 4096 bits or ECC 384 bits or more, and a
+quantum readiness score of at least 90. A post-quantum certificate is
+requested as a warning, since no publicly trusted CA issues one yet.
 
 ## Understanding the Output
 
@@ -164,13 +202,13 @@ hyphenated, and a consumer filtering on them must match these exact strings.
 ### Phase 2: Preparation (2025-2027)
 
 1. Upgrade to TLS 1.3 where possible
-2. Test hybrid PQC key exchange in staging
+2. Test hybrid PQC key exchange in staging (post-quantum ready, not CNSA 2.0 compliant)
 3. Update certificate infrastructure for larger keys
 4. Train staff on PQC concepts
 
 ### Phase 3: Implementation (2027-2030)
 
-1. Enable hybrid PQC key exchange on new systems
+1. Enable ML-KEM-1024 key exchange and AES-256 cipher suites on new systems
 2. Migrate existing systems to TLS 1.3
 3. Update cipher suite ordering
 4. Monitor compliance continuously
@@ -179,7 +217,7 @@ hyphenated, and a consumer filtering on them must match these exact strings.
 
 1. Transition to pure PQC where supported
 2. Retire hybrid configurations
-3. Update to ML-DSA certificates
+3. Update to ML-DSA-87 certificates
 4. Retire all classical algorithms
 
 ## Continuous Monitoring
@@ -210,7 +248,7 @@ jobs:
 
 ## References
 
-- [NSA CNSA 2.0 Guidance](https://media.defense.gov/2022/Sep/07/2003071834/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS_.PDF)
+- [NSA Cybersecurity Advisory "Announcing the Commercial National Security Algorithm Suite 2.0", September 2022](https://media.defense.gov/2022/Sep/07/2003071834/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS_.PDF)
 - [NIST Post-Quantum Cryptography](https://csrc.nist.gov/projects/post-quantum-cryptography)
 - [FIPS 203: ML-KEM](https://csrc.nist.gov/pubs/fips/203/final)
 - [FIPS 204: ML-DSA](https://csrc.nist.gov/pubs/fips/204/final)

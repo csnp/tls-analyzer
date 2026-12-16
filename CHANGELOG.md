@@ -156,6 +156,104 @@ the old scoring put back: the pinned scan graded A (91/100) against D
 (51/100) and both tests failed. They also fail with the dimension left out of
 the total (A 88) and with the 15-point deduction removed (C 66).
 
+### SARIF and CBOM report a certificate check that did not run
+
+The grade above counts a check that did not run as failed, and the text, JSON
+and HTML reports named it, but SARIF and CBOM did not. Measured on macOS
+against a local server whose chain ends at a root no trust store holds,
+`untrusted.test:18443 --connect-to 127.0.0.1 --format sarif` produced 0
+results, while `localhost:18443 --format sarif` produced
+`CERT_CHAIN_UNTRUSTED` at level `error`. A CI gate reading SARIF passed the
+pinned scan only because the check had not run.
+
+SARIF now reports each check in `grade.unverifiedChecks` as a result with its
+own rule, `CERT_CHAIN_NOT_VERIFIED` or `CERT_NAME_NOT_VERIFIED`, at level
+`error`, the level of the HIGH finding a failed check raises. The message says
+the check did not run, gives the reason the scanner recorded, and says the
+grade counts it as failed. The rule id differs from `CERT_CHAIN_UNTRUSTED`
+because the chain was not found untrusted; it was not checked. CBOM carries
+`qramm:unverifiedChecks` and `qramm:unverifiedChecksDetail` in
+`metadata.properties`, and on each target's service in batch mode. The same
+pinned scan now gives 2 SARIF results, `CERT_EXPIRING` (warning) and
+`CERT_CHAIN_NOT_VERIFIED` (error); unpinned, `CERT_EXPIRING` and
+`CERT_CHAIN_UNTRUSTED`.
+
+`TestPinnedSARIFReportsTheChainCheckEitherWay` (`cmd/tlsanalyzer`) scans a
+local server with an untrusted root pinned and unpinned and accepts either
+`CERT_CHAIN_NOT_VERIFIED` (the check did not run) or `CERT_CHAIN_UNTRUSTED`
+(it ran, as on Linux), never neither.
+`TestEveryFormatNamesAChainCheckThatDidNotRun` (`internal/reporter`) renders
+all five formats with and without the unverified check. With the SARIF results
+removed, the pinned test and two reporter tests fail; with the CBOM property
+removed, the every-format test fails.
+
+### CNSA 2.0 statuses follow the NSA advisory
+
+The CNSA 2.0 section approved algorithms that CNSA 2.0 does not. The symmetric
+check approved any cipher of 256 bits or more, so ChaCha20-Poly1305 read
+`approved`, and the key exchange and signature lists approved ML-KEM-768,
+`X25519MLKEM768`, `SecP256r1MLKEM768`, ML-DSA-65, every SLH-DSA parameter set
+and SHA3. The New NSS Systems milestone was met by any hybrid ML-KEM group and
+any 256-bit cipher. Each status now follows the NSA Cybersecurity Advisory
+"Announcing the Commercial National Security Algorithm Suite 2.0" (September
+2022), Tables IV and V: AES-256 is the only approved symmetric cipher,
+ML-KEM-1024 the only approved key establishment, ML-DSA-87 the only approved
+general-use signature, LMS and XMSS are approved for software and firmware
+signing only, and SHA-384 and SHA-512 are the approved hashes. A hybrid group
+is not approved, because its classical half is not a CNSA 2.0 algorithm.
+
+- A new status, `not-approved`, marks an algorithm CNSA 2.0 does not list.
+  `deprecated` stays for broken or weak ones. `transitional` now means a CNSA
+  1.0 algorithm (P-384 ECDH and ECDSA, RSA of 3072 bits or more, SHA-384),
+  with 2033, the advisory's date for web servers to use CNSA 2.0 exclusively.
+- Post-quantum ready and CNSA 2.0 compliant stay separate. `X25519MLKEM768`
+  still earns the Q grade and is now `not-approved` in the CNSA 2.0 section.
+- The CNSA 2.0 status of ChaCha20-Poly1305, ML-KEM-768 and the hybrid groups
+  changed from `approved` to `not-approved`, and AES-128 from `transitional`
+  to `not-approved`. The New NSS Systems milestone now requires ML-KEM-1024
+  and an AES-256 suite; csnp.org, example.com and pq.cloudflareresearch.com,
+  which negotiate `X25519MLKEM768`, moved from met to partial, and their
+  timeline score from 84 to 72 (the first release-test build of 0.5.0 against
+  this one, 2026-12-16).
+- The built-in `cnsa-2.0-2027`, `cnsa-2.0-2030` and `cnsa-2.0-2035` policies
+  now ban ChaCha20, require `MLKEM1024` key exchange and ML-KEM-1024 as the
+  post-quantum part, and `cnsa-2.0-2035` requires an ML-DSA-87 signature. So a
+  policy run can now fail where 0.4.1 passed. The scanner cannot offer pure
+  ML-KEM-1024, because Go's TLS stack defines no such group, so under these
+  presets the key exchange rules are not evaluated (see the next item) and the
+  best verdict is "compliance not established", exit 2.
+- **A required key exchange group the scanner cannot offer is not evaluated,
+  not failed.** When none of the groups a policy requires in
+  `cipher.requiredKeyExchange` or `quantum.requiredKeyExchangeAlgorithms` was
+  observed, and at least one is a group this build cannot offer (the pure
+  ML-KEM groups, and any hybrid group the build leaves out of its
+  ClientHello), the rule is listed as not evaluated with that reason instead
+  of raising "Required key exchange algorithm not found". The scanner never
+  asked the server for such a group, so it cannot say the server lacks it. The
+  verdict is then incomplete and the command exits 2. A required group the
+  scanner can offer and did not observe is still a violation, and the policy
+  violation's Fix now names the required groups instead of suggesting
+  `X25519MLKEM768`. `TestAnUnofferableRequiredGroupIsNotEvaluatedNotFailed`
+  evaluates `cnsa-2.0-2027` against a host meeting every measurable rule: no
+  violations, the rule listed as not evaluated, and, with `MLKEM1024`
+  observed, a complete compliant verdict. `cmd/tlsanalyzer` checks that this
+  verdict exits 2 as not established. With the skip disabled, those tests and
+  the built-in policy test fail; with the skip applied to every rule, the
+  test for an offerable group that is absent and an existing rule test
+  fail.
+- Symmetric findings name the key size, for example
+  `[approved    ] symmetric: AES 256-bit (6 cipher suites)` and
+  `[not-approved] symmetric: ChaCha20-Poly1305 256-bit (2 cipher suites)`, so
+  approved and not-approved AES rows no longer read the same.
+
+Table tests in `internal/analyzer/cnsa2_status_test.go` hold each algorithm's
+status. `TestAHybridChaChaServerIsNotCNSA2Approved`, in `cmd/tlsanalyzer`
+against a local server negotiating `X25519MLKEM768` and accepting
+ChaCha20-Poly1305, and in `internal/analyzer` against the same configuration
+as a fixture, fails if either is reported approved or the milestone is met.
+With the 256-bit rule put back, or with hybrid groups approved, the matching
+table test and both of those tests fail.
+
 ### Fixed
 
 - **`--targets` with `--format sarif`, `cbom` or `html` writes one valid
@@ -545,11 +643,12 @@ the total (A 88) and with the 15-point deduction removed (C 66).
 ### Known issues
 
 - **A scan that receives no certificate still grades one and exits 0**
-  (issue #48). Scans of some badssl.com hosts sometimes return no certificate,
+  ([issue #48](https://github.com/csnp/tls-analyzer/issues/48)). Scans of some badssl.com hosts sometimes return no certificate,
   for a cause not yet confirmed. The report then has no certificate, the
   certificate dimension scores 0 of 25 with no scan warning, and the quantum
   section reports a certificate risk for a certificate it never received. The fix touches the grade, the quantum assessment, the CNSA 2.0
-  timeline and the policy rules, so it is planned for 0.5.1.
+  timeline and the policy rules, so it is planned for 0.5.1, which is its
+  milestone.
 
 ### Notes for anyone reading the tests
 
