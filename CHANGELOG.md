@@ -254,6 +254,18 @@ as a fixture, fails if either is reported approved or the milestone is met.
 With the 256-bit rule put back, or with hybrid groups approved, the matching
 table test and both of those tests fail.
 
+- The TLS 1.3 Required (2030) milestone lists only what it checks: "TLS 1.3
+  supported" and "TLS 1.0 to 1.2 disabled". It used to list "Hybrid PQC key
+  exchange required" and "RSA/ECDH no longer acceptable", which it never
+  measured, so a TLS 1.3-only server with classical X25519 printed the
+  milestone as met beside a hybrid requirement it did not meet. Post-quantum
+  key exchange is measured by the New NSS Systems milestone.
+  `TestTLS13MilestoneListsOnlyWhatItChecks` fails on the old list.
+- The `quantum.requireHybridKeyExchange` violation reads "Post-quantum key
+  exchange required but not detected" and expects "a hybrid or pure ML-KEM key
+  exchange group", which is what the rule measures. It used to name
+  `X25519MLKEM768`, a group the same report lists as not approved under CNSA 2.0.
+
 ### Fixed
 
 - **`--targets` with `--format sarif`, `cbom` or `html` writes one valid
