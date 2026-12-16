@@ -161,7 +161,7 @@ func TestSingleTargetPolicyGateReportsBeforeItFails(t *testing.T) {
 
 	var buf bytes.Buffer
 	err := scanSingleTarget(context.Background(), scan,
-		analyzer.NewCNSA2Analyzer(), evaluator, "a.example", policy, &buf)
+		evaluator, "a.example", policy, &buf)
 
 	if buf.Len() == 0 {
 		t.Error("nothing was written to the report, so a failing gate gives an operator " +
@@ -209,7 +209,7 @@ func TestSingleTargetPolicyGatePassesACompliantHost(t *testing.T) {
 
 	var buf bytes.Buffer
 	if err := scanSingleTarget(context.Background(), scan,
-		analyzer.NewCNSA2Analyzer(), evaluator, "a.example", policy, &buf); err != nil {
+		evaluator, "a.example", policy, &buf); err != nil {
 		t.Fatalf("a host that satisfies the policy failed the gate: %v", err)
 	}
 }

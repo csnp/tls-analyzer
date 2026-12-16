@@ -88,6 +88,9 @@ func listenOnALinkLocalAddress(t *testing.T, cfg *tls.Config) (net.Listener, str
 				continue
 			}
 			host := ipNet.IP.String() + "%" + ifc.Name
+			if !carriesBytes(host) {
+				continue
+			}
 			ln, err := tls.Listen("tcp", net.JoinHostPort(host, "0"), cfg)
 			if err != nil {
 				continue
@@ -96,6 +99,37 @@ func listenOnALinkLocalAddress(t *testing.T, cfg *tls.Config) (net.Listener, str
 			return ln, host
 		}
 	}
-	t.Skip("no interface here has a link-local IPv6 address that accepts a listener")
+	t.Skip("no interface here has a link-local IPv6 address that accepts a listener and carries bytes")
 	return nil, ""
+}
+
+// carriesBytes reports whether this machine delivers a byte between two plain
+// sockets on host, with no scanner code involved. macOS can accept a TCP
+// connection on a link-local address and then hold every byte for a process
+// it has not granted local network access, so the scan would time out for a
+// reason outside the scanner. Such an address is passed over, and the test
+// skips when no address carries bytes.
+func carriesBytes(host string) bool {
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = ln.Close() }()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		_, _ = c.Write([]byte{1})
+		_ = c.Close()
+	}()
+	c, err := net.DialTimeout("tcp", ln.Addr().String(), time.Second)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = c.Close() }()
+	_ = c.SetReadDeadline(time.Now().Add(time.Second))
+	b := make([]byte, 1)
+	n, err := c.Read(b)
+	return err == nil && n == 1
 }

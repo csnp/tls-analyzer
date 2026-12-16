@@ -277,10 +277,65 @@ auth.yourdomain.com" > targets.txt
 ```bash
 ./tlsanalyzer yourdomain.com:8443                         # Custom port
 ./tlsanalyzer 192.168.1.1 --sni yourdomain.com            # Custom SNI
+./tlsanalyzer yourdomain.com --connect-to 192.0.2.10       # Connect to this address, no lookup
 ./tlsanalyzer yourdomain.com --timeout 60                 # Custom timeout
 ./tlsanalyzer yourdomain.com --skip-vulns                 # Skip vulnerability checks
 ./tlsanalyzer yourdomain.com --skip-quantum               # Skip quantum assessment
 ```
+
+### Use as a Go library
+
+The scan is a public package, `pkg/analyze`, and the command is built on it.
+`analyze.Scan` returns the same result the command prints with
+`--format json`.
+
+```bash
+go get github.com/csnp/qramm-tls-analyzer@latest
+```
+
+```go
+import (
+	"context"
+	"net"
+	"net/netip"
+	"time"
+
+	"github.com/csnp/qramm-tls-analyzer/pkg/analyze"
+)
+
+func quantumGrade(ctx context.Context, host string, checked netip.Addr) (string, error) {
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	result, err := analyze.Scan(ctx, host, 443, analyze.Options{
+		// Every connection goes to the address you checked, and the scan
+		// looks nothing up. host is still sent as the SNI.
+		Addresses: []netip.Addr{checked},
+		// Optional: every connection is opened by this function.
+		Dial: dialer.DialContext,
+	})
+	if err != nil {
+		return "", err
+	}
+	return result.Grade.QuantumGrade, nil
+}
+```
+
+With `Options.Dial` or `Options.Addresses` set, the scan performs no name
+lookup and connects only through `Dial`, or to `Addresses` when `Dial` is not
+set. With neither, it looks the host name up as the command does. Each address
+gets its own `ConnectTimeout`, so an address that does not answer does not stop
+the next one from being tried. From the command line, `--connect-to <ip>`
+connects to one address and keeps the host name for the SNI and the report.
+
+Verifying the certificate chain of such a scan makes no network request either.
+On Linux that needs nothing: Go's verifier never fetches. On macOS and Windows,
+Go verifies against the system trust store with the operating system's
+verifier, which can fetch missing certificates over the network, so the chain
+is not verified and `certificate.chainTrust` is `notPerformed`, unless you set
+`Options.TrustRoots` to a pool built from certificate data.
+
+`ip` in the result is the remote address of the connections, as the connection
+reports it. When `Dial` goes through a proxy, it is the proxy's address. A scan
+whose context is cancelled or expires returns an error, never a partial result.
 
 ## Documentation
 

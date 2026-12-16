@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"sort"
@@ -21,6 +22,7 @@ import (
 	"github.com/csnp/qramm-tls-analyzer/internal/reporter"
 	"github.com/csnp/qramm-tls-analyzer/internal/sanitize"
 	"github.com/csnp/qramm-tls-analyzer/internal/scanner"
+	"github.com/csnp/qramm-tls-analyzer/pkg/analyze"
 	"github.com/csnp/qramm-tls-analyzer/pkg/types"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -42,6 +44,7 @@ var (
 	jsonCompact  bool
 	port         int
 	sni          string
+	connectTo    string
 	skipVulns    bool
 	skipQuantum  bool
 	skipCNSA2    bool
@@ -344,6 +347,10 @@ func init() {
 		"Target port, 1-65535, overrides a port in the target")
 	rootCmd.Flags().StringVar(&sni, "sni", "",
 		"Server Name Indication (SNI) to use")
+	rootCmd.Flags().StringVar(&connectTo, "connect-to", "",
+		"Connect to this IP address instead of looking up the\n"+
+			"target's host name. The host name is still sent as the\n"+
+			"SNI, unless --sni is given, and named in the report")
 
 	// Scan options
 	rootCmd.Flags().BoolVar(&skipVulns, "skip-vulns", false,
@@ -430,14 +437,28 @@ func runScan(cmd *cobra.Command, args []string) (runErr error) {
 		cancel()
 	}()
 
-	// Configure scanner
-	cfg := scanner.DefaultConfig()
-	cfg.Timeout = time.Duration(timeout) * time.Second
-	cfg.ConnectTimeout = connectTimeout(timeout)
-	cfg.SNI = sni
-	cfg.CheckVulns = !skipVulns
-	cfg.CheckQuantum = !skipQuantum
-	cfg.Concurrency = concurrency
+	// Configure the analysis. The command scans through pkg/analyze, the
+	// package other Go programs import, so both take one code path.
+	opts := analyze.Options{
+		SNI:            sni,
+		ConnectTimeout: connectTimeout(timeout),
+		SkipVulns:      skipVulns,
+		SkipQuantum:    skipQuantum,
+		SkipCNSA2:      skipCNSA2,
+	}
+	if connectTo != "" {
+		// One address is one host, so it cannot stand in for every line of a
+		// targets file.
+		if batch {
+			return errors.New("--connect-to names one address, so it takes one target, " +
+				"and was given " + strconv.Itoa(len(listed)))
+		}
+		addr, err := connectToAddress(connectTo)
+		if err != nil {
+			return err
+		}
+		opts.Addresses = []netip.Addr{addr}
+	}
 
 	// Setup output
 	output := os.Stdout
@@ -477,20 +498,39 @@ func runScan(cmd *cobra.Command, args []string) (runErr error) {
 		}
 	}
 
-	// Create scanner and analyzers
-	s := scanner.New(cfg)
-	cnsa2Analyzer := analyzer.NewCNSA2Analyzer()
+	scan := func(ctx context.Context, target string) (*types.ScanResult, error) {
+		return analyze.ScanTarget(ctx, target, opts)
+	}
 	policyEvaluator := analyzer.NewPolicyEvaluator()
 	policyEvaluator.ServerName = sni
 
 	// Determine if batch mode
 	if !batch {
 		// Single target mode
-		return scanSingleTarget(ctx, s.Scan, cnsa2Analyzer, policyEvaluator, targets[0], policy, output)
+		return scanSingleTarget(ctx, scan, policyEvaluator, targets[0], policy, output)
 	}
 
 	// Batch mode
-	return scanBatchTargets(ctx, s.Scan, cnsa2Analyzer, policyEvaluator, targets, policy, output)
+	return scanBatchTargets(ctx, scan, policyEvaluator, targets, policy, output)
+}
+
+// connectToAddress reads the --connect-to value: an IPv4 or IPv6 address,
+// without brackets or a port. An IPv6 zone is accepted when it is shaped like
+// an interface name or number, as it is in a target. The refusal does not
+// quote the value, which is invocation text.
+func connectToAddress(value string) (netip.Addr, error) {
+	refused := errors.New("--connect-to: not an IP address. Give one IPv4 or IPv6 address, " +
+		"without brackets or a port, for example: --connect-to 192.0.2.10")
+	addr, err := netip.ParseAddr(value)
+	if err != nil {
+		return netip.Addr{}, refused
+	}
+	if addr.Is6() {
+		if _, _, err := scanner.CheckTarget("[" + value + "]"); err != nil {
+			return netip.Addr{}, refused
+		}
+	}
+	return addr, nil
 }
 
 // scanFunc performs one scan.
@@ -502,15 +542,10 @@ func runScan(cmd *cobra.Command, args []string) (runErr error) {
 // network allows.
 type scanFunc func(ctx context.Context, target string) (*types.ScanResult, error)
 
-func scanSingleTarget(ctx context.Context, scan scanFunc, cnsa2 *analyzer.CNSA2Analyzer, policyEval *analyzer.PolicyEvaluator, target string, policy *types.Policy, output io.Writer) error {
+func scanSingleTarget(ctx context.Context, scan scanFunc, policyEval *analyzer.PolicyEvaluator, target string, policy *types.Policy, output io.Writer) error {
 	result, err := scan(ctx, target)
 	if err != nil {
 		return fmt.Errorf("scan failed: %w", sanitize.WrapError(err))
-	}
-
-	// Add CNSA 2.0 analysis
-	if !skipCNSA2 {
-		result.CNSA2Timeline = cnsa2.Analyze(result)
 	}
 
 	// Evaluate policy if specified
@@ -532,7 +567,7 @@ func scanSingleTarget(ctx context.Context, scan scanFunc, cnsa2 *analyzer.CNSA2A
 	return policyOutcome([]*types.ScanResult{result})
 }
 
-func scanBatchTargets(ctx context.Context, scan scanFunc, cnsa2 *analyzer.CNSA2Analyzer, policyEval *analyzer.PolicyEvaluator, targets []string, policy *types.Policy, output io.Writer) error {
+func scanBatchTargets(ctx context.Context, scan scanFunc, policyEval *analyzer.PolicyEvaluator, targets []string, policy *types.Policy, output io.Writer) error {
 	// Results are written to a fixed slot per target, so batch output follows the
 	// order of the targets file. Appending as each scan finished produced an order
 	// that varied between identical runs, and did so even at --concurrency 1,
@@ -566,11 +601,6 @@ func scanBatchTargets(ctx context.Context, scan scanFunc, cnsa2 *analyzer.CNSA2A
 					ScannerVersion: version,
 				}
 			} else {
-				// Add CNSA 2.0 analysis
-				if !skipCNSA2 {
-					result.CNSA2Timeline = cnsa2.Analyze(result)
-				}
-
 				// Evaluate policy if specified
 				if policy != nil {
 					result.PolicyResult = policyEval.Evaluate(result, policy)

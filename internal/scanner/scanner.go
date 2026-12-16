@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -59,11 +60,28 @@ type reachedAddresses struct {
 
 // record notes the address of a completed connection, from its RemoteAddr.
 func (r *reachedAddresses) record(addr net.Addr) {
-	tcp, ok := addr.(*net.TCPAddr)
-	if !ok {
+	var ip string
+	switch a := addr.(type) {
+	case *net.TCPAddr:
+		ip = a.IP.String()
+	case nil:
 		return
+	default:
+		// A connection from a caller's Dial may carry another net.Addr type.
+		// Its text is used when it is a TCP address of an IP and a port.
+		if a.Network() != "tcp" {
+			return
+		}
+		host, _, err := net.SplitHostPort(a.String())
+		if err != nil {
+			return
+		}
+		parsed, err := netip.ParseAddr(host)
+		if err != nil {
+			return
+		}
+		ip = parsed.String()
 	}
-	ip := tcp.IP.String()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !slices.Contains(r.addrs, ip) {
@@ -118,7 +136,29 @@ type Config struct {
 	// chain is trusted. nil means the scanning host's own trust store, which is
 	// what a client on that host would use. Tests set it so that the verdict
 	// does not depend on the trust store of the machine running them.
+	//
+	// When Dial or Addresses is set on an operating system whose own verifier
+	// x509 uses for the system roots (macOS, iOS and Windows), that verifier
+	// can fetch certificates over the network outside Dial, so nil means the
+	// chain is not verified and is reported as not performed. Set TrustRoots
+	// there to verify it offline. A pool from x509.SystemCertPool, or one
+	// derived from it, uses that verifier and must not be passed for a pinned
+	// scan on those systems.
 	TrustRoots *x509.CertPool
+
+	// Dial, when set, opens every TCP connection of a scan, and Scan performs
+	// no name lookup of its own. It is called with network "tcp" and an
+	// address of the form host:port, where host is one of Addresses when they
+	// are set and the target's host otherwise. A caller that has resolved and
+	// checked the name itself sets both, so that no connection can reach an
+	// address it did not check.
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
+
+	// Addresses, when set, are the addresses every connection of a scan is made
+	// to, tried in order, in place of the addresses the host name resolves to.
+	// Scan performs no name lookup. The host name is still sent as the SNI,
+	// unless SNI is set, and is still the host the report names.
+	Addresses []netip.Addr
 }
 
 // DefaultConfig returns sensible defaults.
@@ -160,11 +200,22 @@ func (s *Scanner) Scan(ctx context.Context, target string) (*types.ScanResult, e
 		ScannerVersion: Version,
 	}
 
-	// Resolve IP. A name that does not resolve was never measured, and must not
-	// be presented as a scan result.
-	ips, err := LookupIP(host)
-	if err != nil || len(ips) == 0 {
-		return nil, fmt.Errorf("cannot resolve %s: %w", host, err)
+	if s.pinned() {
+		// The caller chose where connections go, through Dial, Addresses or
+		// both, so the scan looks nothing up. A lookup here could only answer
+		// differently from the one the caller checked.
+		for _, a := range s.config.Addresses {
+			if !a.IsValid() {
+				return nil, errors.New("invalid address in Addresses: the zero netip.Addr")
+			}
+		}
+	} else {
+		// Resolve IP. A name that does not resolve was never measured, and must
+		// not be presented as a scan result.
+		ips, err := LookupIP(host)
+		if err != nil || len(ips) == 0 {
+			return nil, fmt.Errorf("cannot resolve %s: %w", host, err)
+		}
 	}
 
 	// The address the result names is the one its connections reached, which
@@ -227,6 +278,14 @@ func (s *Scanner) Scan(ctx context.Context, target string) (*types.ScanResult, e
 
 	wg.Wait()
 
+	// A probe cut short by a cancelled or expired context reads as a server
+	// that refused it, so a result assembled now would grade the server on the
+	// probes that happened to finish. Nothing is reported instead.
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("the scan of %s stopped before it finished: %w",
+			net.JoinHostPort(host, strconv.Itoa(port)), err)
+	}
+
 	result.CipherSuites = mergeCipherSuites(result.CipherSuites, offeredCiphers)
 
 	// A host that resolved but never completed a handshake was not measured
@@ -287,11 +346,19 @@ func (s *Scanner) Scan(ctx context.Context, target string) (*types.ScanResult, e
 	// The same host can be trusted on one machine and untrusted on another, and
 	// a certificate issued by an internal CA is untrusted here unless that CA is
 	// installed locally.
-	if result.Certificate != nil {
+	if _, unavailable := s.chainRoots(); result.Certificate != nil && unavailable != "" {
+		result.ScanWarnings = append(result.ScanWarnings,
+			"the certificate chain was not verified. This scan was told where to connect, and "+
+				"on this operating system verifying against the system trust store can fetch "+
+				"certificates over the network outside that connection. Scan from Linux, or "+
+				"give the scan a root pool, to verify it")
+	} else if result.Certificate != nil {
 		result.ScanWarnings = append(result.ScanWarnings,
 			"the certificate chain is verified against the trust store of the machine running "+
 				"this scan, so a certificate issued by an internal CA is reported untrusted "+
 				"unless that CA is installed here")
+	}
+	if result.Certificate != nil {
 
 		// Revocation is the check a reader is most likely to assume happened once
 		// the chain verdict says the chain is trusted, and it is the one this
@@ -394,7 +461,11 @@ func anyProtocolSupported(protocols []types.Protocol) bool {
 // path, tells the two apart.
 func (s *Scanner) noHandshakeError(ctx context.Context, host string, port int) error {
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	conn, err := (&net.Dialer{Timeout: s.config.ConnectTimeout}).DialContext(ctx, "tcp", addr)
+	var conn net.Conn
+	err := s.connect(ctx, host, port, func(_ context.Context, c net.Conn) error {
+		conn = c
+		return nil
+	})
 	if err != nil {
 		// addr, as in the messages below. Written from host and port, an IPv6
 		// address lost its brackets and its port read as part of it: ::1:1.
@@ -782,13 +853,7 @@ func (s *Scanner) probeKeyExchangeGroups(ctx context.Context, host string, port 
 				CurvePreferences:   []tls.CurveID{group},
 			}
 
-			addr := net.JoinHostPort(host, strconv.Itoa(port))
-			dialer := &tls.Dialer{
-				NetDialer: &net.Dialer{Timeout: s.config.ConnectTimeout},
-				Config:    cfg,
-			}
-
-			conn, err := dialer.DialContext(ctx, "tcp", addr)
+			conn, err := s.dialTLS(ctx, host, port, cfg)
 			if err != nil {
 				return
 			}
@@ -797,7 +862,7 @@ func (s *Scanner) probeKeyExchangeGroups(ctx context.Context, host string, port 
 
 			// Confirm the server actually selected the offered group rather
 			// than assuming a successful handshake implies it.
-			state := conn.(*tls.Conn).ConnectionState()
+			state := conn.ConnectionState()
 			if state.CurveID == group {
 				results[idx] = probeResult{ke: keyExchangeFromGroup(group)}
 			}
@@ -860,20 +925,14 @@ func (s *Scanner) probeCipherSuites(ctx context.Context, host string, port int,
 				CipherSuites:       []uint16{id},
 			}
 
-			addr := net.JoinHostPort(host, strconv.Itoa(port))
-			dialer := &tls.Dialer{
-				NetDialer: &net.Dialer{Timeout: s.config.ConnectTimeout},
-				Config:    cfg,
-			}
-
-			conn, err := dialer.DialContext(ctx, "tcp", addr)
+			conn, err := s.dialTLS(ctx, host, port, cfg)
 			if err != nil {
 				return
 			}
 			defer func() { _ = conn.Close() }()
 			reached.record(conn.RemoteAddr())
 
-			state := conn.(*tls.Conn).ConnectionState()
+			state := conn.ConnectionState()
 			if state.CipherSuite != id {
 				return
 			}
@@ -918,10 +977,7 @@ func (s *Scanner) probeConnection(ctx context.Context, host string, port int,
 		ServerName:         s.getSNI(host),
 	}
 
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	dialer := &net.Dialer{Timeout: s.config.ConnectTimeout}
-
-	conn, err := tls.DialWithDialer(dialer, "tcp", addr, cfg)
+	conn, err := s.dialTLS(ctx, host, port, cfg)
 	if err != nil {
 		return nil, nil, nil, nil
 	}
@@ -949,9 +1005,13 @@ func (s *Scanner) probeConnection(ctx context.Context, host string, port int,
 		// checks it skipped, separately, so neither answer is inferred from the
 		// other and neither is silently absent.
 		verifyCertificateName(state.PeerCertificates[0], cert, cfg.ServerName)
-		verifyCertificateChainAt(
-			state.PeerCertificates[0], state.PeerCertificates[1:], cert,
-			s.config.TrustRoots, now)
+		if roots, unavailable := s.chainRoots(); unavailable != "" {
+			cert.ChainTrust = types.CheckNotPerformed
+			cert.ChainTrustReason = unavailable
+		} else {
+			verifyCertificateChainAt(
+				state.PeerCertificates[0], state.PeerCertificates[1:], cert, roots, now)
+		}
 
 		for _, c := range state.PeerCertificates[1:] {
 			chain = append(chain, *parseCertificateAt(c, now))
@@ -980,19 +1040,137 @@ func (s *Scanner) probeConnection(ctx context.Context, host string, port int,
 // address it reached when the handshake completed.
 func (s *Scanner) tryConnect(ctx context.Context, host string, port int, cfg *tls.Config,
 	reached *reachedAddresses) bool {
-	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	dialer := &tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: s.config.ConnectTimeout},
-		Config:    cfg,
-	}
-
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, err := s.dialTLS(ctx, host, port, cfg)
 	if err != nil {
 		return false
 	}
 	reached.record(conn.RemoteAddr())
 	_ = conn.Close()
 	return true
+}
+
+// platformVerifier reports whether x509 hands verification against the system
+// roots to the operating system's own verifier here. Those verifiers can fetch
+// a missing issuer from the leaf's Authority Information Access URL, and check
+// revocation at its OCSP or CRL URL, over the network. Go's own verifier, used
+// everywhere else and for any pool not from x509.SystemCertPool, fetches
+// nothing.
+var platformVerifier = runtime.GOOS == "darwin" || runtime.GOOS == "ios" ||
+	runtime.GOOS == "windows"
+
+// pinnedChainNotVerified is why the chain of a pinned scan was not verified.
+const pinnedChainNotVerified = "not verified: this scan was told where to connect, and on this " +
+	"operating system verifying against the system trust store can fetch certificates over " +
+	"the network outside that connection. Give the scan a root pool to verify it offline"
+
+// chainRoots returns the pool to verify the presented chain against, or, when
+// it must not be verified, the reason. A pinned scan makes no network request
+// of its own, and on a system whose verifier can make one, only an explicit
+// pool that is not the system pool keeps chain verification offline.
+func (s *Scanner) chainRoots() (*x509.CertPool, string) {
+	roots := s.config.TrustRoots
+	if !s.pinned() || !platformVerifier {
+		return roots, ""
+	}
+	if roots == nil {
+		return nil, pinnedChainNotVerified
+	}
+	if system, err := x509.SystemCertPool(); err == nil && roots.Equal(system) {
+		return nil, pinnedChainNotVerified
+	}
+	return roots, ""
+}
+
+// pinned reports whether the caller chose where connections go, through Dial
+// or Addresses, in which case the scan looks nothing up.
+func (s *Scanner) pinned() bool {
+	return s.config.Dial != nil || len(s.config.Addresses) > 0
+}
+
+// dialAddresses returns the host:port addresses a connection to the target is
+// made to, in the order they are tried: each of Addresses when they are set,
+// and the target's own host name otherwise.
+func (s *Scanner) dialAddresses(host string, port int) []string {
+	p := strconv.Itoa(port)
+	if len(s.config.Addresses) == 0 {
+		return []string{net.JoinHostPort(host, p)}
+	}
+	addrs := make([]string, len(s.config.Addresses))
+	for i, a := range s.config.Addresses {
+		addrs[i] = net.JoinHostPort(a.String(), p)
+	}
+	return addrs
+}
+
+// connect opens the TCP connection for one probe and hands it to use. It is
+// the only place a scan connects: through Config.Dial when it is set, and
+// through a net.Dialer with ConnectTimeout otherwise, to each of dialAddresses
+// in turn until one accepts.
+//
+// Each address is its own attempt, bounded by ConnectTimeout within ctx, and
+// use runs under the context of the attempt that connected, so the timeout
+// covers that connection and whatever use does with it. One deadline over the
+// whole loop let a first address that drops traffic use it up, so a second
+// address that answers was never tried. An address that accepts the
+// connection ends the loop, whatever use returns, as a net.Dialer's fallback
+// between the addresses of one name does.
+func (s *Scanner) connect(ctx context.Context, host string, port int,
+	use func(ctx context.Context, conn net.Conn) error) error {
+	dial := s.config.Dial
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: s.config.ConnectTimeout}).DialContext
+	}
+	var firstErr error
+	for _, addr := range s.dialAddresses(host, port) {
+		if err := ctx.Err(); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			break
+		}
+		attempt, cancel := s.withConnectTimeout(ctx)
+		conn, err := dial(attempt, "tcp", addr)
+		if err != nil {
+			cancel()
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		err = use(attempt, conn)
+		cancel()
+		return err
+	}
+	return firstErr
+}
+
+// withConnectTimeout bounds ctx by ConnectTimeout. A zero ConnectTimeout means
+// no timeout, as it did for the net.Dialer the probes used before.
+func (s *Scanner) withConnectTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s.config.ConnectTimeout > 0 {
+		return context.WithTimeout(ctx, s.config.ConnectTimeout)
+	}
+	return context.WithCancel(ctx)
+}
+
+// dialTLS connects through connect and completes a TLS handshake under cfg,
+// with ConnectTimeout covering the connection and the handshake together, as
+// it did when the probes used tls.Dialer.
+func (s *Scanner) dialTLS(ctx context.Context, host string, port int, cfg *tls.Config) (*tls.Conn, error) {
+	var conn *tls.Conn
+	err := s.connect(ctx, host, port, func(attempt context.Context, raw net.Conn) error {
+		c := tls.Client(raw, cfg)
+		if err := c.HandshakeContext(attempt); err != nil {
+			_ = raw.Close()
+			return err
+		}
+		conn = c
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
 }
 
 func (s *Scanner) getSNI(host string) string {
