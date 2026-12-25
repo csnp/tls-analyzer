@@ -45,7 +45,7 @@ curl -fsSLO "https://github.com/csnp/tls-analyzer/releases/latest/download/tlsan
   ~/.local/bin/tlsanalyzer version
 ```
 
-`shasum` prints `tlsanalyzer-<platform>.tar.gz: OK` when the download matches the release; the block stops if it prints anything else. On Linux without `shasum`, write `sha256sum -c` instead of `shasum -a 256 -c`. If `tlsanalyzer version` on its own answers `command not found` or another version, put `~/.local/bin` first on your `PATH` with `export PATH="$HOME/.local/bin:$PATH"`. On Windows, download `tlsanalyzer-windows-amd64.zip` and `checksums.txt` from the [latest release](https://github.com/csnp/tls-analyzer/releases/latest) and compare the file's SHA-256 with its line in `checksums.txt`. [docs/install.md](docs/install.md) explains the check.
+`shasum` prints `tlsanalyzer-<platform>.tar.gz: OK` when the download matches the release; the block stops if it prints anything else. On Linux without `shasum`, write `sha256sum -c` instead of `shasum -a 256 -c`. If `tlsanalyzer version` on its own answers `command not found` or another version, put `~/.local/bin` first on your `PATH` with `export PATH="$HOME/.local/bin:$PATH"`. That lasts until you close the terminal. To keep it, add the line to `~/.zshrc` on a Mac or to `~/.bashrc` on Linux. On Windows, download `tlsanalyzer-windows-amd64.zip` and `checksums.txt` from the [latest release](https://github.com/csnp/tls-analyzer/releases/latest) and compare the file's SHA-256 with its line in `checksums.txt`. [docs/install.md](docs/install.md) explains the check.
 
 ### Option 2: Build from source
 
@@ -61,6 +61,8 @@ git clone https://github.com/csnp/qramm-tls-analyzer.git &&
   cd .. &&
   ~/.local/bin/tlsanalyzer version
 ```
+
+If git says that `qramm-tls-analyzer` already exists, delete that folder and paste the block again.
 
 ### Run your first scan
 

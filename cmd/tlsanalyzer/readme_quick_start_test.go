@@ -6,11 +6,13 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -346,7 +348,8 @@ func TestQuickStartWorksAsItsNotesSay(t *testing.T) {
 	for _, note := range []string{
 		"On Linux without `shasum`, write `" + other + "` instead of `" + check + "`.",
 		"If `tlsanalyzer version` on its own answers `command not found` or another version, " +
-			"put `~/.local/bin` first on your `PATH` with `" + onPath + "`.",
+			"put `~/.local/bin` first on your `PATH` with `" + onPath + "`. That lasts until you close the terminal. " +
+			"To keep it, add the line to `~/.zshrc` on a Mac or to `~/.bashrc` on Linux.",
 	} {
 		if !strings.Contains(readme, note) {
 			t.Errorf("the README does not say: %s", note)
@@ -419,6 +422,82 @@ func TestQuickStartInstallsNothingItDidNotBuild(t *testing.T) {
 			}
 			requireStopped(t, printed, installed)
 		})
+	}
+}
+
+// A first try that stops at the build leaves the clone behind, so the next one
+// stops at git. The README says what to do then.
+func TestQuickStartBuildsAfterATryThatFailed(t *testing.T) {
+	requireTools(t, "bash")
+	const note = "If git says that `qramm-tls-analyzer` already exists, delete that folder and paste the block again."
+	if !strings.Contains(repoFile(t, "README.md"), note) {
+		t.Errorf("the README does not say: %s", note)
+	}
+	_, build, _ := quickStart(t)
+	c := computer{platform: platforms[0], hadIt: true}
+	printed, _ := paste(t, "mkdir qramm-tls-analyzer\n"+build+"rm -r qramm-tls-analyzer\n"+build, madeUpRelease(t, "released"), c)
+	if want := "built from source: tlsanalyzer version\n"; !strings.HasSuffix(printed, want) {
+		t.Errorf("without the folder of the first try, the block does not end with %q. It printed:\n%s", want, printed)
+	}
+}
+
+// TestReadmeCommandsRun gives every command of the README to the program. A
+// listener on this machine stands in for the server, so a scan that reaches it
+// has had its flags, its policy and its files accepted.
+func TestReadmeCommandsRun(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	var reached atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			reached.Add(1)
+			_ = conn.Close()
+		}
+	}()
+	server := listener.Addr().String()
+
+	readme := repoFile(t, "README.md")
+	t.Chdir(t.TempDir())
+	writeText(t, "targets.txt", server+"\n", 0o644)
+	scans := 0
+	for _, block := range bashBlock.FindAllStringSubmatch(readme, -1) {
+		for _, line := range strings.Split(block[1], "\n") {
+			command, ok := strings.CutPrefix(line, "tlsanalyzer ")
+			if !ok {
+				continue
+			}
+			command, file, _ := strings.Cut(command, " > ")
+			args := strings.Fields(command)
+			scan := args[0] == "--targets"
+			if strings.Contains(args[0], ".") { // a host name or an address
+				scan, args[0] = true, server
+			}
+
+			reached.Store(0)
+			run := executeCLI(t, args...)
+			switch {
+			case scan && reached.Load() == 0:
+				t.Errorf("%s: the scan does not reach its target: %v", line, run.err)
+			case !scan && run.err != nil:
+				t.Errorf("%s: %v", line, run.err)
+			}
+			if scan {
+				scans++
+			}
+			if file != "" {
+				writeText(t, file, run.stdout, 0o644)
+			}
+		}
+	}
+	if scans == 0 {
+		t.Error("the README shows no scan")
 	}
 }
 
