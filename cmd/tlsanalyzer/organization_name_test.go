@@ -2,28 +2,33 @@ package main
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
 )
 
-// TestTheOrganizationsNameHasOneSpelling looks for the name, in any spelling, in
-// every file that git tracks. It is skipped where git cannot search them.
+// TestTheOrganizationsNameHasOneSpelling looks for the usual misspellings of the
+// name, line by line, in every file that git tracks. It is skipped without git and
+// outside a checkout.
 func TestTheOrganizationsNameHasOneSpelling(t *testing.T) {
 	const name = "CyberSecurity Nonprofit (CSNP)"
-	const anySpelling = `(CSNP \()?Cyber[ -]?[Ss]ecurity[ -][Nn]on[ -]?[Pp]rofit( \(CSNP\))?`
+	const spellings = `(CSNP \()?Cyber[ -]?[Ss]ecurity[ -][Nn]on[ -]?[Pp]rofit( \(CSNP\))?`
 
-	found, err := exec.Command("git", "-C", "../..", "grep", "--no-color", "-I", "-n", "-o", "-E", anySpelling).Output()
-	var ended *exec.ExitError
-	if errors.As(err, &ended) && ended.ExitCode() == 1 {
-		t.Fatal("no file holds the name, so this test looked at nothing")
+	_, noGit := exec.LookPath("git")
+	_, noCheckout := os.Stat("../../.git")
+	if err := errors.Join(noGit, noCheckout); err != nil {
+		t.Skip(err)
 	}
+	search := exec.Command("git", "-C", "../..", "grep", "--no-color", "-I", "-n", "-o", "-E", spellings)
+	search.Stderr = os.Stderr
+	found, err := search.Output()
 	if err != nil {
-		t.Skipf("git cannot search the files here: %v", err)
+		t.Fatalf("git found the name in no file: %v", err)
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(found)), "\n") {
 		if !strings.HasSuffix(line, ":"+name) {
-			t.Errorf("%s: the name is written %q", line, name)
+			t.Errorf("%s: write %q, on one line", line, name)
 		}
 	}
 }
