@@ -7,8 +7,8 @@ import "regexp"
 // line end and U+0085 are blanks instead, and an escape character counts only as
 // the start of a color code.
 //
-// ForReport turns control characters into blanks, but one error comes here without
-// it: the one for a report that cannot be written, which names the output file.
+// ForReport turns the control characters of a name into blanks. They count here all
+// the same, for a line that is added later and prints a name without ForReport.
 const unseen = `(?:\x1b\[[0-9;]*m|[\x00-\x08\x0e-\x1a\x1c-\x1f\x7f-\x{84}\x{86}-\x{9f}\p{Cf}\p{Mn}\p{Me}])`
 
 var (

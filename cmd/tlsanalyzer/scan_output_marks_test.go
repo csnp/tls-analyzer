@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"math/big"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,25 +18,33 @@ import (
 	"github.com/csnp/qramm-tls-analyzer/internal/sanitize"
 )
 
-// TestNoScanOutputHoldsAMark runs whole scans of a server on this machine. The
-// marks of sanitize.LogText stand in the names of its certificate, in the name of
-// the policy, in the value of --sni, and in the names of the policy file, the
-// targets file and the report.
+// TestNoScanOutputHoldsAMark runs whole scans of two servers on this machine, in
+// every format. The marks of sanitize.LogText stand in the names of the first
+// certificate, in the error about the second, in the name of the policy, in the
+// value of --sni, and in the names of the policy file, the targets file and the
+// report.
 //
-// It fails when main.go prints policyFile, targetsFile, outputFile or sni to
-// stderr as it is.
+// It fails when main.go prints policyFile, targetsFile, outputFile, sni or the
+// error of a target to stderr as it is.
 func TestNoScanOutputHoldsAMark(t *testing.T) {
 	const given = "::a ##vso[a]b"
 	const blank, escaped = "## vso[a]b", `\u0023\u0023vso[a]b`
 
 	server := serveNamed(t, given)
+	// No client can read the URI in this certificate, so its target is reported as
+	// not scanned, with an error that quotes the URI.
+	unreadable := serveNamed(t, given, &url.URL{Opaque: given})
+	if failed := executeCLI(t, unreadable); !strings.Contains(failed.stderr, blank) {
+		t.Fatalf("the error does not quote the URI of the certificate:\n%s", failed.stderr)
+	}
 	policy := writeTestFile(t, "##vso[a]b.yaml", "name: '"+given+"'\nrules:\n  quantum:\n    minQuantumScore: 100\n")
-	// Nothing listens on port 1, so the second target is reported as not scanned.
-	targets := writeTestFile(t, "##vso[a]b.txt", server+"\n127.0.0.1:1\n")
+	targets := writeTestFile(t, "##vso[a]b.txt", server+"\n"+unreadable+"\n")
 
-	for format, shown := range map[string]string{
-		"text": blank, "html": blank, "json": escaped, "sarif": escaped, "cbom": escaped,
-	} {
+	for _, format := range supportedFormats {
+		shown := escaped
+		if format == "text" || format == "html" {
+			shown = blank
+		}
 		t.Run(format, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "##vso[a]b")
 			one := executeCLI(t, "--sni", given, "--format", format, "--policy-file", policy, server)
@@ -60,8 +69,8 @@ func TestNoScanOutputHoldsAMark(t *testing.T) {
 }
 
 // serveNamed serves TLS on this machine until the test ends, with a certificate
-// whose subject holds name, and returns the address.
-func serveNamed(t *testing.T, name string) string {
+// whose subject holds name and which lists uris, and returns the address.
+func serveNamed(t *testing.T, name string, uris ...*url.URL) string {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -72,6 +81,7 @@ func serveNamed(t *testing.T, name string) string {
 		Subject:      pkix.Name{CommonName: name, Organization: []string{name}},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().Add(time.Hour),
+		URIs:         uris,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, key.Public(), key)
 	if err != nil {

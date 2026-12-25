@@ -151,6 +151,19 @@ func TestWhatTakesNoSpace(t *testing.T) {
 	}
 }
 
+// TestTwoColonsAfterAnyBlank tries every character of class Z.
+func TestTwoColonsAfterAnyBlank(t *testing.T) {
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if !unicode.Is(unicode.Z, r) {
+			continue
+		}
+		in, want := string(r)+"::b", string(r)+": :b"
+		if got := LogText(in); got != want {
+			t.Errorf("LogText(%+q) = %+q, want %+q", in, got, want)
+		}
+	}
+}
+
 // TestLogTextAddsBlanksAndNothingElse holds LogText to its rule for text put
 // together from the pieces the marks are made of. The tests above name the
 // shapes somebody thought of.

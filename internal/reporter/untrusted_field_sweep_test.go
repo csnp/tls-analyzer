@@ -127,8 +127,8 @@ func TestTheSweepRendersAWholeReportAndNotJustItsHeader(t *testing.T) {
 		t.Errorf("only %d payloads reached the rendered report, below the floor of 45; "+
 			"a block that prints untrusted text has probably stopped rendering", got)
 	}
-	if len(out) < 11600 {
-		t.Errorf("the swept report is %d bytes, below the floor of 11600; the sweep is "+
+	if len(out) < 11700 {
+		t.Errorf("the swept report is %d bytes, below the floor of 11700; the sweep is "+
 			"probably taking an early-return path or has lost a section", len(out))
 	}
 }

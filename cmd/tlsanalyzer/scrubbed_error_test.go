@@ -131,6 +131,56 @@ func TestAnOutputFileThatCannotBeCreatedScrubsItsPath(t *testing.T) {
 	assertNoSteering(t, "runScan output file", err.Error())
 }
 
+// TestAReportThatCannotBeWrittenScrubsItsPath drives the four places that return
+// a write error, each with a file whose writes fail.
+func TestAReportThatCannotBeWrittenScrubsItsPath(t *testing.T) {
+	previous := outputFormat
+	defer func() { outputFormat = previous }()
+
+	scan := func(_ context.Context, target string) (*types.ScanResult, error) {
+		return &types.ScanResult{Target: target}, nil
+	}
+	cnsa2, policies := analyzer.NewCNSA2Analyzer(), analyzer.NewPolicyEvaluator()
+	one := func(output io.Writer) error {
+		return scanSingleTarget(context.Background(), scan, cnsa2, policies, "a.invalid", nil, output)
+	}
+	two := func(output io.Writer) error {
+		return scanBatchTargets(context.Background(), scan, cnsa2, policies, []string{"a.invalid", "b.invalid"}, nil, output)
+	}
+
+	for _, tc := range []struct {
+		site, format string
+		run          func(io.Writer) error
+		writes       int
+	}{
+		{"the report on one target", "text", one, 0},
+		{"one document for two targets", "json", two, 0},
+		{"the first of two reports", "text", two, 0},
+		{"the line between two reports", "text", two, 1},
+	} {
+		t.Run(tc.site, func(t *testing.T) {
+			outputFormat = tc.format
+			err := tc.run(&failingFile{writes: tc.writes})
+			if !errors.Is(err, os.ErrClosed) {
+				t.Fatalf("got %v, want the error of the file", err)
+			}
+			assertNoSteering(t, tc.site, err.Error())
+		})
+	}
+}
+
+// failingFile takes a number of writes. The next one fails with the error that
+// os.File gives, which quotes the path.
+type failingFile struct{ writes int }
+
+func (f *failingFile) Write(p []byte) (int, error) {
+	if f.writes == 0 {
+		return 0, &os.PathError{Op: "write", Path: "report" + forgery, Err: os.ErrClosed}
+	}
+	f.writes--
+	return len(p), nil
+}
+
 // TestAnUnknownFormatScrubsTheValueItEchoes drives validateFormat directly.
 func TestAnUnknownFormatScrubsTheValueItEchoes(t *testing.T) {
 	err := validateFormat("json" + forgery)

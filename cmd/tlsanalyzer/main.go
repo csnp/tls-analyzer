@@ -529,7 +529,7 @@ func scanSingleTarget(ctx context.Context, scan scanFunc, cnsa2 *analyzer.CNSA2A
 	// is returned, so a failing policy still prints the findings that explain it.
 	rep := createReporter()
 	if err := rep.Report(output, result); err != nil {
-		return err
+		return sanitize.WrapError(err)
 	}
 
 	return policyOutcome([]*types.ScanResult{result})
@@ -621,7 +621,7 @@ func scanBatchTargets(ctx context.Context, scan scanFunc, cnsa2 *analyzer.CNSA2A
 			indent = ""
 		}
 		if err := reporter.WriteJSON(output, results, indent); err != nil {
-			return err
+			return sanitize.WrapError(err)
 		}
 		return batchOutcome(results)
 	}
@@ -629,12 +629,12 @@ func scanBatchTargets(ctx context.Context, scan scanFunc, cnsa2 *analyzer.CNSA2A
 	rep := createReporter()
 	for _, result := range results {
 		if err := rep.Report(output, result); err != nil {
-			return err
+			return sanitize.WrapError(err)
 		}
 		if outputFormat == "text" {
 			// Separator between results
 			if _, err := fmt.Fprintln(output); err != nil {
-				return err
+				return sanitize.WrapError(err)
 			}
 		}
 	}

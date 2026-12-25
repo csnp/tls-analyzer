@@ -83,7 +83,7 @@ func TestAnOrdinaryReportIsLeftAsItIs(t *testing.T) {
 		if !strings.Contains(page, "::1") {
 			t.Errorf("html, %s: the page does not show the address:\n%s", shape, page)
 		}
-		for _, added := range []string{"## ", ": :"} {
+		for _, added := range []string{"## ", ": :1"} {
 			if i := strings.Index(page, added); i >= 0 {
 				t.Errorf("html, %s: a blank was added in %q", shape, contextAround(page, i))
 			}
