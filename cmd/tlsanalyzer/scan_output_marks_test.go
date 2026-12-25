@@ -34,8 +34,12 @@ func TestNoScanOutputHoldsAMark(t *testing.T) {
 	// No client can read the URI in this certificate, so its target is reported as
 	// not scanned, with an error that quotes the URI.
 	unreadable := serveNamed(t, given, &url.URL{Opaque: given})
-	if failed := executeCLI(t, unreadable); !strings.Contains(failed.stderr, blank) {
+	failed := executeCLI(t, unreadable)
+	if !strings.Contains(failed.stderr, blank) {
 		t.Fatalf("the error does not quote the URI of the certificate:\n%s", failed.stderr)
+	}
+	if out := failed.stdout + failed.stderr; sanitize.LogText(out) != out {
+		t.Errorf("what is printed about one target that was not scanned holds a mark:\n%s", out)
 	}
 	policy := writeTestFile(t, "##vso[a]b.yaml", "name: '"+given+"'\nrules:\n  quantum:\n    minQuantumScore: 100\n")
 	targets := writeTestFile(t, "##vso[a]b.txt", server+"\n"+unreadable+"\n")
