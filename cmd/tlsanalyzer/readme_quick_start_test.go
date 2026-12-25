@@ -425,8 +425,8 @@ func TestQuickStartInstallsNothingItDidNotBuild(t *testing.T) {
 	}
 }
 
-// A first try that stops at the build leaves the clone behind, so the next one
-// stops at git. The README says what to do then.
+// A first try that stops at the build leaves the clone behind, so one from a new
+// terminal stops at git. The README says what to do then.
 func TestQuickStartBuildsAfterATryThatFailed(t *testing.T) {
 	requireTools(t, "bash")
 	const note = "If git says that `qramm-tls-analyzer` already exists, delete that folder and paste the block again."
@@ -441,9 +441,10 @@ func TestQuickStartBuildsAfterATryThatFailed(t *testing.T) {
 	}
 }
 
-// TestReadmeCommandsRun gives every command of the README to the program. A
-// listener on this machine stands in for the server, so a scan that reaches it
-// has had its flags, its policy and its files accepted.
+// TestReadmeCommandsRun gives the program each line of the README's bash blocks
+// that starts with tlsanalyzer. A listener on this machine stands in for the
+// server, so a scan that reaches it has had its flags, its policy and its files
+// accepted.
 func TestReadmeCommandsRun(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
