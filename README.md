@@ -31,23 +31,21 @@ Part of the [QRAMM (Quantum Readiness Assurance Maturity Model)](https://qramm.o
 
 ## Quick Start
 
-### Option 1: Download a binary
+### Option 1: Download the release binary
 
-This needs no Go toolchain and no `sudo`. On macOS with Apple silicon, copy and
-paste this block. It downloads the latest release's archive and its
-`checksums.txt`, checks the archive against that file, and unpacks the
-`tlsanalyzer` binary into the current directory:
+Each release ships binaries for macOS and Linux (Intel and ARM) and for Windows, with a `checksums.txt`. The block below picks the archive for your platform, checks it against `checksums.txt`, and installs the binary for your user; no `sudo` is needed:
 
 ```bash
-curl -fsSLO https://github.com/csnp/tls-analyzer/releases/latest/download/tlsanalyzer-darwin-arm64.tar.gz
-curl -fsSLO https://github.com/csnp/tls-analyzer/releases/latest/download/checksums.txt
-shasum -a 256 -c --ignore-missing checksums.txt && tar -xzf tlsanalyzer-darwin-arm64.tar.gz
-./tlsanalyzer version
+OS=$(uname -s | tr '[:upper:]' '[:lower:]'); ARCH=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fsSLO "https://github.com/csnp/tls-analyzer/releases/latest/download/tlsanalyzer-$OS-$ARCH.tar.gz" &&
+  curl -fsSLO https://github.com/csnp/tls-analyzer/releases/latest/download/checksums.txt &&
+  shasum -a 256 -c --ignore-missing checksums.txt &&
+  tar xzf "tlsanalyzer-$OS-$ARCH.tar.gz" &&
+  mkdir -p ~/.local/bin && install -m 755 tlsanalyzer ~/.local/bin/ &&
+  tlsanalyzer version
 ```
 
-`tar` runs only when the check prints `tlsanalyzer-darwin-arm64.tar.gz: OK`. For
-an Intel Mac, Linux or Windows, [docs/install.md](docs/install.md) names the
-archive to download.
+`shasum` prints `tlsanalyzer-<platform>.tar.gz: OK` when the download matches the release; the block stops if it prints anything else. On Linux without `shasum`, `sha256sum -c --ignore-missing checksums.txt` is the same check. If `tlsanalyzer version` answers `command not found`, add `~/.local/bin` to your `PATH` with `export PATH="$HOME/.local/bin:$PATH"`. On Windows, download `tlsanalyzer-windows-amd64.zip` and `checksums.txt` from the [latest release](https://github.com/csnp/tls-analyzer/releases/latest) and compare the file's SHA-256 with its line in `checksums.txt`. [docs/install.md](docs/install.md) explains the check.
 
 ### Option 2: Build from source
 
@@ -59,16 +57,16 @@ Copy and paste this entire block:
 git clone https://github.com/csnp/qramm-tls-analyzer.git
 cd qramm-tls-analyzer
 go build -o tlsanalyzer ./cmd/tlsanalyzer
-./tlsanalyzer version
+mkdir -p ~/.local/bin && install -m 755 tlsanalyzer ~/.local/bin/
+cd ..
+tlsanalyzer version
 ```
 
 ### Run your first scan
 
-From the directory that holds `tlsanalyzer`:
-
 ```bash
 # Scan a domain you own or have permission to test
-./tlsanalyzer yourdomain.com
+tlsanalyzer yourdomain.com
 ```
 
 Expected output: Security grade, quantum risk score, CNSA 2.0 timeline.
@@ -209,20 +207,20 @@ More on each of these limits, and how to confirm the two hybrid groups yourself:
 ### Output Formats
 
 ```bash
-./tlsanalyzer yourdomain.com                              # Human-readable text (default)
-./tlsanalyzer yourdomain.com --format json                # JSON output
-./tlsanalyzer yourdomain.com --format html -o report.html # Standalone HTML report
-./tlsanalyzer yourdomain.com --format cbom -o cbom.json   # CycloneDX CBOM
-./tlsanalyzer yourdomain.com --format sarif -o scan.sarif # SARIF for GitHub Security
+tlsanalyzer yourdomain.com                              # Human-readable text (default)
+tlsanalyzer yourdomain.com --format json                # JSON output
+tlsanalyzer yourdomain.com --format html -o report.html # Standalone HTML report
+tlsanalyzer yourdomain.com --format cbom -o cbom.json   # CycloneDX CBOM
+tlsanalyzer yourdomain.com --format sarif -o scan.sarif # SARIF for GitHub Security
 ```
 
 ### Policy Evaluation
 
 ```bash
-./tlsanalyzer policies                                    # List available policies
-./tlsanalyzer print-policy strict > custom.yaml           # A valid starting point
-./tlsanalyzer yourdomain.com --policy cnsa-2.0-2027       # CNSA 2.0 compliance check
-./tlsanalyzer yourdomain.com --policy-file custom.yaml    # Custom policy file
+tlsanalyzer policies                                    # List available policies
+tlsanalyzer print-policy strict > custom.yaml           # A valid starting point
+tlsanalyzer yourdomain.com --policy cnsa-2.0-2027       # CNSA 2.0 compliance check
+tlsanalyzer yourdomain.com --policy-file custom.yaml    # Custom policy file
 ```
 
 A policy that is not satisfied exits 2, so `--policy` can gate a pipeline
@@ -269,17 +267,17 @@ web.yourdomain.com
 auth.yourdomain.com" > targets.txt
 
 # Scan all targets
-./tlsanalyzer --targets targets.txt --format html -o report.html
+tlsanalyzer --targets targets.txt --format html -o report.html
 ```
 
 ### More Options
 
 ```bash
-./tlsanalyzer yourdomain.com:8443                         # Custom port
-./tlsanalyzer 192.168.1.1 --sni yourdomain.com            # Custom SNI
-./tlsanalyzer yourdomain.com --timeout 60                 # Custom timeout
-./tlsanalyzer yourdomain.com --skip-vulns                 # Skip vulnerability checks
-./tlsanalyzer yourdomain.com --skip-quantum               # Skip quantum assessment
+tlsanalyzer yourdomain.com:8443                         # Custom port
+tlsanalyzer 192.168.1.1 --sni yourdomain.com            # Custom SNI
+tlsanalyzer yourdomain.com --timeout 60                 # Custom timeout
+tlsanalyzer yourdomain.com --skip-vulns                 # Skip vulnerability checks
+tlsanalyzer yourdomain.com --skip-quantum               # Skip quantum assessment
 ```
 
 ## Documentation

@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -22,6 +23,108 @@ func publishedChecksums() string {
 		stubDigest("3") + "  tlsanalyzer-linux-amd64.tar.gz\n" +
 		stubDigest("4") + "  tlsanalyzer-linux-arm64.tar.gz\n" +
 		stubDigest("5") + "  tlsanalyzer-windows-amd64.zip\n"
+}
+
+// publishedFormula is the formula of release 0.4.1 with the digests above.
+// "ruby -c" checks the file by itself.
+func publishedFormula(t *testing.T) string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join("testdata", "tlsanalyzer.rb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+// TestFormulaIsTheFileInTestdata compares the whole formula, so that no line of
+// it changes without that file: the version, the license, the program Homebrew
+// installs, the test it runs on it.
+func TestFormulaIsTheFileInTestdata(t *testing.T) {
+	out, err := formula("0.4.1", []byte(publishedChecksums()))
+	if err != nil {
+		t.Fatalf("formula: %v", err)
+	}
+	if string(out) != publishedFormula(t) {
+		t.Errorf("the formula differs from testdata/tlsanalyzer.rb. It reads:\n%s", out)
+	}
+}
+
+// TestContributingRendersTheFormula runs the commands CONTRIBUTING.md gives for
+// the formula. They end with "Syntax OK" and the name of a file only when that
+// file is the formula of the release in VERSION. The archive names carry no
+// version, so nothing would show that one release's digests went with the
+// addresses of another: the version has to be typed once.
+func TestContributingRendersTheFormula(t *testing.T) {
+	for _, tool := range []string{"bash", "go"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is not on PATH", tool)
+		}
+	}
+	root := filepath.Join("..", "..")
+	body, err := os.ReadFile(filepath.Join(root, "CONTRIBUTING.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile("(?s)```bash\n *VERSION=0\\.x\\.0\n(.*?brewformula.*?)```").FindSubmatch(body)
+	if m == nil {
+		t.Fatal("CONTRIBUTING.md has no bash block that sets VERSION=0.x.0 and then runs packaging/brewformula")
+	}
+	block := "VERSION=0.4.1\n" + string(m[1])
+
+	for name, tt := range map[string]struct {
+		checksums string // what the release publishes, or "" for nothing
+		renders   bool
+	}{
+		"the release's checksums.txt":     {publishedChecksums(), true},
+		"a checksums.txt without a digit": {publishedChecksums()[1:], false},
+		"no checksums.txt":                {"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tools, work, published := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "checksums.txt")
+			if tt.checksums != "" {
+				if err := os.WriteFile(published, []byte(tt.checksums), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for tool, script := range map[string]string{
+				"mktemp": `[ "$1" = -d ] && echo "` + work + `"`,
+				"curl": `[ "$#" = 4 ] && [ "$1 $2" = "-fsSL -o" ] &&
+  [ "$4" = https://github.com/csnp/tls-analyzer/releases/download/v0.4.1/checksums.txt ] && cp "` + published + `" "$3"`,
+				// An empty file is good Ruby, so ruby -c says "Syntax OK" to it too.
+				"ruby": `[ "$1" = -c ] && [ -f "$2" ] && echo "Syntax OK"`,
+			} {
+				if err := os.WriteFile(filepath.Join(tools, tool), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A paste goes on to the next line when one fails, so there is no -e here.
+			cmd := exec.Command("bash", "--noprofile", "--norc", "-c", block)
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			if _, exited := err.(*exec.ExitError); err != nil && !exited {
+				t.Fatalf("running bash: %v", err)
+			}
+
+			file := filepath.Join(work, "tlsanalyzer.rb")
+			if !tt.renders {
+				if strings.Contains(string(out), "Syntax OK") || strings.Contains(string(out), file) {
+					t.Errorf("the block names a formula that was not rendered. It printed:\n%s", out)
+				}
+				return
+			}
+			if !strings.HasSuffix(string(out), "Syntax OK\n"+file+"\n") {
+				t.Fatalf("the block does not end with Syntax OK and %s. It printed:\n%s", file, out)
+			}
+			rendered, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(rendered) != publishedFormula(t) {
+				t.Errorf("the block does not render testdata/tlsanalyzer.rb. It renders:\n%s", rendered)
+			}
+		})
+	}
 }
 
 // TestFormulaPairsEachURLWithItsArchiveDigest checks every url line of the

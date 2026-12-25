@@ -370,11 +370,12 @@ field out.
 - **The README's quick start starts with the release binary.** It opened with
   `git clone`, `go build` and `sudo mv`, which need Go 1.25+ and `sudo`, and
   left the pre-built archives to a link. The first block now downloads the
-  latest release's archive for macOS on Apple silicon and its `checksums.txt`
-  with `curl`, unpacks the archive only after `shasum` reports it `OK`, and runs
-  `./tlsanalyzer version`. Building from source comes second and runs the
-  binary where it was built, without `sudo`. `docs/install.md` names the
-  archive for each platform.
+  latest release's archive for the Mac or Linux machine it runs on and its
+  `checksums.txt` with `curl`, and goes on only when `shasum` reports the
+  archive `OK`. It installs the tool in `~/.local/bin`, so every command in the
+  README calls `tlsanalyzer` by its name. Building from source comes second and
+  installs it there too, without `sudo`. `docs/install.md` names the archive for
+  each platform.
 - **Run with `GODEBUG=fips140=on`, a scan lists `X25519` as a key exchange
   group not probed**, instead of reporting a server that offers it as not
   supporting it. FIPS 140-3 mode leaves `X25519` out of the ClientHello, and

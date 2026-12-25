@@ -172,15 +172,19 @@ Releases are managed by maintainers:
 3. Create annotated tag: `git tag -a v0.x.0 -m "Release v0.x.0"`
 4. Push tag: `git push origin v0.x.0`
 5. GitHub Actions builds and publishes release
-6. Render the Homebrew formula from the release's published `checksums.txt`, and
-   commit the output to [csnp/homebrew-tap](https://github.com/csnp/homebrew-tap)
-   as `Formula/tlsanalyzer.rb`:
+6. Render the Homebrew formula from the release's published `checksums.txt`:
 
    ```bash
+   VERSION=0.x.0
    dir=$(mktemp -d)
-   curl -fsSL -o "$dir/checksums.txt" https://github.com/csnp/tls-analyzer/releases/download/v0.x.0/checksums.txt
-   go run ./packaging/brewformula -version 0.x.0 -checksums "$dir/checksums.txt" > "$dir/tlsanalyzer.rb"
+   curl -fsSL -o "$dir/checksums.txt" "https://github.com/csnp/tls-analyzer/releases/download/v${VERSION}/checksums.txt" &&
+     go run ./packaging/brewformula -version "$VERSION" -checksums "$dir/checksums.txt" > "$dir/tlsanalyzer.rb" &&
+     ruby -c "$dir/tlsanalyzer.rb" && echo "$dir/tlsanalyzer.rb"
    ```
+
+   When this ends with `Syntax OK` and the name of a file, commit that file to
+   [csnp/homebrew-tap](https://github.com/csnp/homebrew-tap) as
+   `Formula/tlsanalyzer.rb`
 
 ## Getting Help
 

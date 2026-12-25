@@ -1,8 +1,7 @@
 # Installing QRAMM TLS Analyzer
 
-The README's quick start downloads the pre-built binary for macOS on Apple
-silicon and checks it before unpacking it. This page names the archive for each
-platform and explains the check.
+The README's quick start installs the release binary and checks it against `checksums.txt`. This page
+explains that check.
 
 ## Download Binary
 

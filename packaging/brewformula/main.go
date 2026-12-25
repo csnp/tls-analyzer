@@ -3,14 +3,8 @@
 //
 // The release workflow publishes checksums.txt beside the archives. Reading it
 // here means the digest on each sha256 line is the one published for the
-// archive on the url line above it, instead of one copied by hand. From the
-// repository root:
-//
-//	dir=$(mktemp -d)
-//	curl -fsSL -o "$dir/checksums.txt" https://github.com/csnp/tls-analyzer/releases/download/v0.4.1/checksums.txt
-//	go run ./packaging/brewformula -version 0.4.1 -checksums "$dir/checksums.txt" > "$dir/tlsanalyzer.rb"
-//
-// CONTRIBUTING.md says where the output goes.
+// archive on the url line above it, instead of one copied by hand. The release
+// process in CONTRIBUTING.md has the commands, and says where the output goes.
 //
 // The formula installs the release binary for macOS and Linux, each on arm64
 // and amd64, so it needs no Go toolchain and runs no build. Homebrew does not
@@ -65,14 +59,19 @@ func (r release) SHA256(suffix string) (string, error) {
 	return digest, nil
 }
 
-// formulaTemplate has no version line: Homebrew reads the version from the
-// /download/v<version>/ part of each url.
+// formulaTemplate states the version. Homebrew reads one from the
+// /download/v<version>/ part of a url only from 6.0.14 on. Before that it read
+// the end of the file name, which made every release version 64, so
+// "brew upgrade" found nothing newer. On later versions "brew audit" calls the
+// line redundant.
 var formulaTemplate = template.Must(template.New("tlsanalyzer.rb").Parse(`# Rendered by packaging/brewformula in github.com/csnp/tls-analyzer from the
-# checksums.txt of release v{{.Version}}. For a new release, render it again
-# instead of editing a url or sha256 line by hand.
+# checksums.txt of release v{{.Version}}. For a new release, render it again instead of
+# editing it by hand.
 class Tlsanalyzer < Formula
   desc "TLS security assessment with post-quantum readiness checks"
   homepage "https://github.com/csnp/tls-analyzer"
+  # Homebrew before 6.0.14 reads a wrong version from the file names below.
+  version "{{.Version}}"
   license "MIT"
 
   on_macos do
