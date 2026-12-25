@@ -374,8 +374,15 @@ field out.
   `checksums.txt` with `curl`, and goes on only when `shasum` reports the
   archive `OK`. It installs the tool in `~/.local/bin`, so every command in the
   README calls `tlsanalyzer` by its name. Building from source comes second and
-  installs it there too, without `sudo`. `docs/install.md` names the archive for
-  each platform.
+  installs it there too, without `sudo`. Each block stops at the first step that
+  fails, and ends with the version of the program it installed.
+  `docs/install.md` names the archive for each platform.
+- **The README's usage commands can be pasted into zsh.** 14 of them had a
+  comment behind them on the same line. zsh, the shell of a Mac's terminal,
+  does not take `#` for a comment in a line that is typed or pasted, so the
+  commands got those words as arguments: a scan and `tlsanalyzer policies`
+  refused them, and `tlsanalyzer print-policy strict > custom.yaml` left an
+  empty file. Each comment now has a line of its own.
 - **Run with `GODEBUG=fips140=on`, a scan lists `X25519` as a key exchange
   group not probed**, instead of reporting a server that offers it as not
   supporting it. FIPS 140-3 mode leaves `X25519` out of the ClientHello, and

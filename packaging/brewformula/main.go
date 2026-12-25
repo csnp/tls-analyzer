@@ -60,10 +60,11 @@ func (r release) SHA256(suffix string) (string, error) {
 }
 
 // formulaTemplate states the version. Homebrew reads one from the
-// /download/v<version>/ part of a url only from 6.0.14 on. Before that it read
-// the end of the file name, which made every release version 64, so
-// "brew upgrade" found nothing newer. On later versions "brew audit" calls the
-// line redundant.
+// /download/v<version>/ part of a url only from 6.0.14 on, the first release
+// with commit bae7b0408a0a626d17ba52db327266174b4c012b of Homebrew/brew. Before
+// that it read the end of the file name, which made every release version 64,
+// so "brew upgrade" found nothing newer. On later versions "brew audit" calls
+// the line redundant.
 var formulaTemplate = template.Must(template.New("tlsanalyzer.rb").Parse(`# Rendered by packaging/brewformula in github.com/csnp/tls-analyzer from the
 # checksums.txt of release v{{.Version}}. For a new release, render it again instead of
 # editing it by hand.

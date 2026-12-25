@@ -42,10 +42,10 @@ curl -fsSLO "https://github.com/csnp/tls-analyzer/releases/latest/download/tlsan
   shasum -a 256 -c --ignore-missing checksums.txt &&
   tar xzf "tlsanalyzer-$OS-$ARCH.tar.gz" &&
   mkdir -p ~/.local/bin && install -m 755 tlsanalyzer ~/.local/bin/ &&
-  tlsanalyzer version
+  ~/.local/bin/tlsanalyzer version
 ```
 
-`shasum` prints `tlsanalyzer-<platform>.tar.gz: OK` when the download matches the release; the block stops if it prints anything else. On Linux without `shasum`, `sha256sum -c --ignore-missing checksums.txt` is the same check. If `tlsanalyzer version` answers `command not found`, add `~/.local/bin` to your `PATH` with `export PATH="$HOME/.local/bin:$PATH"`. On Windows, download `tlsanalyzer-windows-amd64.zip` and `checksums.txt` from the [latest release](https://github.com/csnp/tls-analyzer/releases/latest) and compare the file's SHA-256 with its line in `checksums.txt`. [docs/install.md](docs/install.md) explains the check.
+`shasum` prints `tlsanalyzer-<platform>.tar.gz: OK` when the download matches the release; the block stops if it prints anything else. On Linux without `shasum`, write `sha256sum -c` instead of `shasum -a 256 -c`. If `tlsanalyzer version` on its own answers `command not found` or another version, put `~/.local/bin` first on your `PATH` with `export PATH="$HOME/.local/bin:$PATH"`. On Windows, download `tlsanalyzer-windows-amd64.zip` and `checksums.txt` from the [latest release](https://github.com/csnp/tls-analyzer/releases/latest) and compare the file's SHA-256 with its line in `checksums.txt`. [docs/install.md](docs/install.md) explains the check.
 
 ### Option 2: Build from source
 
@@ -54,12 +54,12 @@ Requires Go 1.25+ ([install Go](https://go.dev/doc/install)), which is what `go.
 Copy and paste this entire block:
 
 ```bash
-git clone https://github.com/csnp/qramm-tls-analyzer.git
-cd qramm-tls-analyzer
-go build -o tlsanalyzer ./cmd/tlsanalyzer
-mkdir -p ~/.local/bin && install -m 755 tlsanalyzer ~/.local/bin/
-cd ..
-tlsanalyzer version
+git clone https://github.com/csnp/qramm-tls-analyzer.git &&
+  cd qramm-tls-analyzer &&
+  go build -o tlsanalyzer ./cmd/tlsanalyzer &&
+  mkdir -p ~/.local/bin && install -m 755 tlsanalyzer ~/.local/bin/ &&
+  cd .. &&
+  ~/.local/bin/tlsanalyzer version
 ```
 
 ### Run your first scan
@@ -207,20 +207,29 @@ More on each of these limits, and how to confirm the two hybrid groups yourself:
 ### Output Formats
 
 ```bash
-tlsanalyzer yourdomain.com                              # Human-readable text (default)
-tlsanalyzer yourdomain.com --format json                # JSON output
-tlsanalyzer yourdomain.com --format html -o report.html # Standalone HTML report
-tlsanalyzer yourdomain.com --format cbom -o cbom.json   # CycloneDX CBOM
-tlsanalyzer yourdomain.com --format sarif -o scan.sarif # SARIF for GitHub Security
+# Human-readable text, the default
+tlsanalyzer yourdomain.com
+# JSON output
+tlsanalyzer yourdomain.com --format json
+# Standalone HTML report
+tlsanalyzer yourdomain.com --format html -o report.html
+# CycloneDX CBOM
+tlsanalyzer yourdomain.com --format cbom -o cbom.json
+# SARIF for GitHub Security
+tlsanalyzer yourdomain.com --format sarif -o scan.sarif
 ```
 
 ### Policy Evaluation
 
 ```bash
-tlsanalyzer policies                                    # List available policies
-tlsanalyzer print-policy strict > custom.yaml           # A valid starting point
-tlsanalyzer yourdomain.com --policy cnsa-2.0-2027       # CNSA 2.0 compliance check
-tlsanalyzer yourdomain.com --policy-file custom.yaml    # Custom policy file
+# List available policies
+tlsanalyzer policies
+# A valid starting point
+tlsanalyzer print-policy strict > custom.yaml
+# CNSA 2.0 compliance check
+tlsanalyzer yourdomain.com --policy cnsa-2.0-2027
+# Custom policy file
+tlsanalyzer yourdomain.com --policy-file custom.yaml
 ```
 
 A policy that is not satisfied exits 2, so `--policy` can gate a pipeline
@@ -273,11 +282,16 @@ tlsanalyzer --targets targets.txt --format html -o report.html
 ### More Options
 
 ```bash
-tlsanalyzer yourdomain.com:8443                         # Custom port
-tlsanalyzer 192.168.1.1 --sni yourdomain.com            # Custom SNI
-tlsanalyzer yourdomain.com --timeout 60                 # Custom timeout
-tlsanalyzer yourdomain.com --skip-vulns                 # Skip vulnerability checks
-tlsanalyzer yourdomain.com --skip-quantum               # Skip quantum assessment
+# Custom port
+tlsanalyzer yourdomain.com:8443
+# Custom SNI
+tlsanalyzer 192.168.1.1 --sni yourdomain.com
+# Custom timeout
+tlsanalyzer yourdomain.com --timeout 60
+# Skip vulnerability checks
+tlsanalyzer yourdomain.com --skip-vulns
+# Skip quantum assessment
+tlsanalyzer yourdomain.com --skip-quantum
 ```
 
 ## Documentation

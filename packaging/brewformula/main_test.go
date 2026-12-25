@@ -70,6 +70,9 @@ func TestContributingRendersTheFormula(t *testing.T) {
 		t.Fatal("CONTRIBUTING.md has no bash block that sets VERSION=0.x.0 and then runs packaging/brewformula")
 	}
 	block := "VERSION=0.4.1\n" + string(m[1])
+	if want := "`Formula/tlsanalyzer.rb`"; !strings.Contains(string(body), want) {
+		t.Errorf("CONTRIBUTING.md does not put the formula in %s, where Homebrew looks for csnp/tap/tlsanalyzer", want)
+	}
 
 	for name, tt := range map[string]struct {
 		checksums string // what the release publishes, or "" for nothing
@@ -321,9 +324,15 @@ func TestArchivesAreTheOnesTheReleaseWorkflowPublishes(t *testing.T) {
 		}
 	}
 
-	archive := "tar -czvf tlsanalyzer-${{ matrix.suffix }}.tar.gz tlsanalyzer${{ matrix.ext }}"
-	if !strings.Contains(workflow, archive) {
-		t.Errorf("%s does not run %q; the formula downloads tlsanalyzer-<suffix>.tar.gz and installs "+
-			"the tlsanalyzer at its top level, so update packaging/brewformula to match the archives", path, archive)
+	for _, needed := range []struct{ text, reason string }{
+		{"tar -czvf tlsanalyzer-${{ matrix.suffix }}.tar.gz tlsanalyzer${{ matrix.ext }}",
+			"downloads tlsanalyzer-<suffix>.tar.gz and installs the tlsanalyzer at its top level"},
+		{`sha256sum "$(basename "$archive")"`, "takes the sha256 of each archive from checksums.txt"},
+		{`VERSION="${GITHUB_REF_NAME#v}"`, "tests for a version without the v of the tag"},
+		{"-X main.version=${VERSION}", "tests that tlsanalyzer version prints the release's version"},
+	} {
+		if !strings.Contains(workflow, needed.text) {
+			t.Errorf("%s does not hold %q, and the formula %s: update packaging/brewformula to match", path, needed.text, needed.reason)
+		}
 	}
 }
