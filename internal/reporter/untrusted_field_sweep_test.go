@@ -44,8 +44,11 @@ import (
 // is what actually reaches the C1 arm, in the sanitiser and in the assertion.
 // (The sanitiser's own C1 handling was covered throughout by sanitize_test.go
 // and c1_controls_test.go; only this file's claim to cover it was untrue.)
-const forgery = "\x1b[2K\x1b[1AFORGED  TLS Security:     A+   (100/100)" +
-	"\u009b1BEND\x9braw\r\n\x00tail\u2028\u2029end"
+//
+// It starts with two colons and ends with the marks that sanitize.LogText names,
+// which log_text_test.go looks for.
+const forgery = "::a::\x1b[2K\x1b[1AFORGED  TLS Security:     A+   (100/100)" +
+	"\u009b1BEND\x9braw\r\n\x00tail\u2028\u2029end ##vso[a]##[b]##TeamCity[c]"
 
 // TestNoUntrustedFieldCanMoveTheCursorInAnyReport fills every string in the
 // result and asserts no report format emits a byte that steers a terminal.

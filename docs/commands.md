@@ -68,3 +68,11 @@ rather than one silently winning.
 ## Output formats
 
 Other formats: `--format json` for automation, `--format cbom` for [CycloneDX CBOM](https://cyclonedx.org/capabilities/cbom/), `--format html` for shareable reports, `--format sarif` for GitHub Security.
+
+No line of a report or an error holds `##[`, `##vso[` or another `##word[`, or
+starts with `::`. The text report, the HTML report and the errors put a blank
+inside, as in `## vso[` and `: :`.
+
+JSON, SARIF and CBOM write `#` as `\u0023`. A JSON reader turns it back into `#`,
+so a program that prints the values it read, such as `jq`, prints them as they
+were.

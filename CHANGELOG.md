@@ -75,6 +75,10 @@ field out.
   the text report and the not-scanned page already did. A certificate subject,
   issuer or name carrying a terminal escape sequence can no longer steer a
   terminal that displays the saved file.
+- No line of a report or an error holds `##[`, `##vso[` or another `##word[`, or
+  starts with `::`. The text report, the HTML report and the errors put a blank
+  inside, as in `## vso[` and `: :`. JSON, SARIF and CBOM write `#` as `\u0023`,
+  which a JSON reader turns back into `#`.
 - The Fix for the quantum readiness score rule (`quantum.minQuantumScore`) used
   to say "Enable PQC key exchange to improve quantum readiness" whatever the
   score was made of, so a server already using hybrid ML-KEM key exchange was

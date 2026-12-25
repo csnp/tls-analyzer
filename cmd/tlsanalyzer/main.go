@@ -324,6 +324,9 @@ func init() {
 			sanitize.WrapError(err))
 	})
 
+	// cobra prints every error, on this stream.
+	rootCmd.SetErr(errorLines{})
+
 	// Output options
 	rootCmd.Flags().StringVarP(&outputFormat, "format", "f", "text",
 		"Output format: text, json, sarif, cbom, html")

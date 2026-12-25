@@ -32,6 +32,10 @@ import (
 // decoder yields the identical string, byte for byte, so nothing is lost to a
 // consumer. Only a terminal displaying the file sees the difference, and what it
 // sees is inert ASCII.
+//
+// The number sign is escaped as well, so that no output holds a mark of
+// sanitize.LogText. LogText itself is for the formats a person reads: the blank it
+// adds would change the value.
 func WriteJSON(w io.Writer, v any, indent string) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -45,17 +49,18 @@ func WriteJSON(w io.Writer, v any, indent string) error {
 	return err
 }
 
-// escapeRemainingControls rewrites DEL and the C1 block as \uXXXX escapes.
+// escapeRemainingControls rewrites DEL and the C1 block as \uXXXX escapes, and
+// the number sign with them.
 //
-// It operates on ENCODED JSON, where the syntax itself is pure ASCII, so any
-// occurrence of these bytes is necessarily inside a string literal and can be
-// replaced without parsing. C1 encodes as 0xC2 followed by 0x80-0x9F, a complete
-// two-byte sequence that cannot be the prefix of a longer one, so the scan
-// cannot split a rune.
+// It operates on ENCODED JSON, where the syntax itself is pure ASCII and uses
+// neither DEL nor the number sign, so any occurrence of these bytes is
+// necessarily inside a string literal and can be replaced without parsing. C1
+// encodes as 0xC2 followed by 0x80-0x9F, a complete two-byte sequence that cannot
+// be the prefix of a longer one, so the scan cannot split a rune.
 func escapeRemainingControls(b []byte) []byte {
 	needs := false
 	for i := 0; i < len(b); i++ {
-		if b[i] == 0x7f || (b[i] == 0xc2 && i+1 < len(b) && b[i+1] >= 0x80 && b[i+1] <= 0x9f) {
+		if b[i] == 0x7f || b[i] == '#' || (b[i] == 0xc2 && i+1 < len(b) && b[i+1] >= 0x80 && b[i+1] <= 0x9f) {
 			needs = true
 			break
 		}
@@ -68,8 +73,8 @@ func escapeRemainingControls(b []byte) []byte {
 	out := make([]byte, 0, len(b)+16)
 	for i := 0; i < len(b); i++ {
 		switch {
-		case b[i] == 0x7f:
-			out = append(out, '\\', 'u', '0', '0', '7', 'f')
+		case b[i] == 0x7f || b[i] == '#':
+			out = append(out, '\\', 'u', '0', '0', hex[b[i]>>4], hex[b[i]&0xf])
 		case b[i] == 0xc2 && i+1 < len(b) && b[i+1] >= 0x80 && b[i+1] <= 0x9f:
 			out = append(out, '\\', 'u', '0', '0', hex[b[i+1]>>4], hex[b[i+1]&0xf])
 			i++

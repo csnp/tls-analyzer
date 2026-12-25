@@ -119,6 +119,32 @@ func TestWriteJSONEscapesOnlyWhatATerminalExecutes(t *testing.T) {
 	}
 }
 
+// TestWriteJSONWritesANumberSignAsAnEscape covers a value and a key, alone and
+// next to a control character, with and without indentation, and reads both back.
+func TestWriteJSONWritesANumberSignAsAnEscape(t *testing.T) {
+	for _, text := range []string{"a # ##vso[b] ##[c] \\#", "\u009ba # ##vso[b] ##[c] \\#"} {
+		for _, indent := range []string{"", "  "} {
+			var buf bytes.Buffer
+			if err := WriteJSON(&buf, map[string]string{text: text}, indent); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(buf.String(), "#") {
+				t.Errorf("a number sign stands in the output: %s", buf.String())
+			}
+			if strings.Count(buf.String(), `\u0023\u0023vso[b]`) != 2 {
+				t.Errorf("the number signs are not written as escapes: %s", buf.String())
+			}
+			var got map[string]string
+			if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+				t.Fatalf("the output is not valid JSON: %v\n%s", err, buf.String())
+			}
+			if got[text] != text {
+				t.Errorf("the output reads back as %q, want %q", got, map[string]string{text: text})
+			}
+		}
+	}
+}
+
 // TestEscapeRemainingControlsHandlesATruncatedSequence pins the bound directly.
 //
 // A lone 0xC2 as the final byte cannot occur in encoded JSON, which always ends

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csnp/qramm-tls-analyzer/internal/sanitize"
 	"github.com/csnp/qramm-tls-analyzer/pkg/types"
 )
 
@@ -80,7 +81,7 @@ func (r *HTMLReporter) Report(w io.Writer, result *types.ScanResult) error {
 		return fmt.Errorf("failed to parse template: %w", err)
 	}
 
-	return tmpl.Execute(w, result)
+	return writePage(w, tmpl, result)
 }
 
 // reportUnreached renders the page for a target that produced no measurements.
@@ -109,7 +110,17 @@ func (r *HTMLReporter) reportUnreached(w io.Writer, result *types.ScanResult) er
 	if err != nil {
 		return fmt.Errorf("failed to parse template: %w", err)
 	}
-	return tmpl.Execute(w, result)
+	return writePage(w, tmpl, result)
+}
+
+// writePage renders a page and writes it in the form of sanitize.LogText.
+func writePage(w io.Writer, tmpl *template.Template, result *types.ScanResult) error {
+	var page strings.Builder
+	if err := tmpl.Execute(&page, result); err != nil {
+		return err
+	}
+	_, err := io.WriteString(w, sanitize.LogText(page.String()))
+	return err
 }
 
 // Format returns the format name.

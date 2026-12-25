@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/csnp/qramm-tls-analyzer/internal/sanitize"
 	"github.com/csnp/qramm-tls-analyzer/pkg/types"
 )
 
@@ -32,10 +33,13 @@ const (
 // returned. Every line used to go to out through an unchecked fmt.Fprintf, so
 // a report that could not be written returned nil, where the other formats
 // return the error.
+//
+// The whole report goes through sanitize.LogText first, once each line is in its
+// final form.
 func (r *TextReporter) Report(out io.Writer, result *types.ScanResult) error {
 	var b strings.Builder
 	r.render(&b, result)
-	_, err := io.WriteString(out, b.String())
+	_, err := io.WriteString(out, sanitize.LogText(b.String()))
 	return err
 }
 
