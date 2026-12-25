@@ -120,15 +120,15 @@ func TestTheSweepRendersAWholeReportAndNotJustItsHeader(t *testing.T) {
 		}
 	}
 
-	// Numbers chosen to BIND. Measured at 9881 bytes and 52 payloads, so these
+	// Numbers chosen to BIND. Measured at 12116 bytes and 53 payloads, so these
 	// sit just below that: loose enough to survive ordinary wording changes,
 	// tight enough that dropping a section trips them rather than sliding by.
 	if got := strings.Count(out, "FORGED"); got < 45 {
 		t.Errorf("only %d payloads reached the rendered report, below the floor of 45; "+
 			"a block that prints untrusted text has probably stopped rendering", got)
 	}
-	if len(out) < 8500 {
-		t.Errorf("the swept report is %d bytes, below the floor of 8500; the sweep is "+
+	if len(out) < 11600 {
+		t.Errorf("the swept report is %d bytes, below the floor of 11600; the sweep is "+
 			"probably taking an early-return path or has lost a section", len(out))
 	}
 }

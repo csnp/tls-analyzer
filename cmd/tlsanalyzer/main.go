@@ -324,7 +324,7 @@ func init() {
 			sanitize.WrapError(err))
 	})
 
-	// cobra prints every error, on this stream.
+	// cobra prints the error that a command returns on this stream.
 	rootCmd.SetErr(errorLines{})
 
 	// Output options

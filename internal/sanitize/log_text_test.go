@@ -36,7 +36,7 @@ func logMarks(text string) []string {
 }
 
 // withoutUnseen returns text without its color codes and the characters that
-// take no space.
+// isUnseen names.
 func withoutUnseen(text string) string {
 	var b strings.Builder
 	for i := 0; i < len(text); {
@@ -45,12 +45,18 @@ func withoutUnseen(text string) string {
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(text[i:])
-		if r == '\x1b' || unicode.IsSpace(r) || !unicode.In(r, unicode.Cc, unicode.Cf, unicode.Mn) {
+		if !isUnseen(r) {
 			b.WriteString(text[i : i+size])
 		}
 		i += size
 	}
 	return b.String()
+}
+
+// isUnseen reports whether r is a control or format character, or a mark that goes
+// on the character before it. Blanks and the escape character are none of these.
+func isUnseen(r rune) bool {
+	return r != '\x1b' && !unicode.IsSpace(r) && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Mn, unicode.Me)
 }
 
 // colorCode returns the length of the color code that text starts with, or 0.
@@ -68,6 +74,8 @@ func colorCode(text string) int {
 	return end + 1
 }
 
+// TestLogTextPutsABlankInsideEachMark goes through the shapes of the two marks. It
+// fails when LogText returns its argument as it is.
 func TestLogTextPutsABlankInsideEachMark(t *testing.T) {
 	for _, tc := range []struct {
 		name, in, want string
@@ -123,13 +131,16 @@ func TestLogTextLeavesOtherTextAsItIs(t *testing.T) {
 	}
 }
 
-// TestWhatTakesNoSpace pins both ends of each range the rule names, and the
-// characters next to them that hide a mark.
+// TestWhatTakesNoSpace tries every character that isUnseen names, and a few
+// others.
 func TestWhatTakesNoSpace(t *testing.T) {
-	for _, r := range "\x00\x08\x0e\x1a\x1c\x1f\x7f\u0080\u0084\u0086\u009f\u00ad\u0301\u200b\ufe0f\ufeff" {
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if !isUnseen(r) {
+			continue
+		}
 		in, want := "##"+string(r)+"[b]", "## "+string(r)+"[b]"
 		if got := LogText(in); got != want {
-			t.Errorf("LogText(%q) = %q, want %q", in, got, want)
+			t.Errorf("LogText(%+q) = %+q, want %+q", in, got, want)
 		}
 	}
 	for _, r := range "\t\n\r\x1b ~\u0085\u00a0\u00e9" {

@@ -1,7 +1,7 @@
 package reporter
 
 import (
-	"fmt"
+	"html/template"
 	"strings"
 	"testing"
 
@@ -9,32 +9,14 @@ import (
 	"github.com/csnp/qramm-tls-analyzer/pkg/types"
 )
 
-// logMarksIn describes each mark of sanitize.LogText that a report still holds:
-// those the forgery payload carries, looked for by name, and any other one.
-func logMarksIn(out string) []string {
-	var found []string
-	lower := strings.ToLower(out)
-	for _, mark := range []string{"##[", "##vso[", "##teamcity["} {
-		if i := strings.Index(lower, mark); i >= 0 {
-			found = append(found, fmt.Sprintf("%q in %q", mark, contextAround(out, i)))
-		}
-	}
-	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "::") {
-			found = append(found, fmt.Sprintf("two colons at the start of the line %q", line))
-		}
-	}
-	if sanitize.LogText(out) != out {
-		found = append(found, "text that sanitize.LogText changes")
-	}
-	return found
-}
-
 // TestNoReportHoldsAMark renders the result of the sweep, whose every string
 // carries the marks, in every format and both shapes.
 //
 // Each format also has to show the text in the form the rule gives it, or a
 // report that printed none of the strings would pass.
+//
+// It fails when Report in text.go or writePage in html.go writes its text without
+// sanitize.LogText, and when WriteJSON leaves a number sign as it is.
 func TestNoReportHoldsAMark(t *testing.T) {
 	blank := "## vso[a]"
 	escaped := `\u0023\u0023vso[a]`
@@ -54,8 +36,8 @@ func TestNoReportHoldsAMark(t *testing.T) {
 		for _, shape := range []resultShape{shapeScanned, shapeFailed} {
 			t.Run(name+"/"+string(shape), func(t *testing.T) {
 				out := render(t, tc.reporter, hostileScanResult(t, shape))
-				for _, mark := range logMarksIn(out) {
-					t.Errorf("the report holds %s", mark)
+				if sanitize.LogText(out) != out {
+					t.Errorf("the report holds a mark:\n%s", out)
 				}
 				if !strings.Contains(out, tc.shown) {
 					t.Errorf("the report does not show %q, so none of the strings reached it", tc.shown)
@@ -73,11 +55,8 @@ func TestAWrappedLineDoesNotStartWithTwoColons(t *testing.T) {
 
 	out := render(t, &TextReporter{NoColor: true}, result)
 
-	for _, mark := range logMarksIn(out) {
-		t.Errorf("the report holds %s", mark)
-	}
 	if !strings.Contains(out, "\n    : :b::c\n") {
-		t.Errorf("the end of the error does not stand on a line of its own:\n%s", out)
+		t.Errorf("the end of the error does not stand on a line of its own with a blank between its colons:\n%s", out)
 	}
 }
 
@@ -91,17 +70,22 @@ func TestAnOrdinaryReportIsLeftAsItIs(t *testing.T) {
 		result.Target = "::1"
 		result.Host = "::1"
 		result.IP = "::1"
-		for name, rep := range map[string]Reporter{
-			"text": &TextReporter{NoColor: true}, "text in color": &TextReporter{}, "html": &HTMLReporter{IncludeCSS: true},
-		} {
-			out := render(t, rep, result)
-			if !strings.Contains(out, "::1") {
-				t.Errorf("%s, %s: the report does not show the address:\n%s", name, shape, out)
+
+		for name, rep := range map[string]*TextReporter{"text": {NoColor: true}, "text in color": {}} {
+			var before strings.Builder
+			rep.render(&before, result)
+			if out := render(t, rep, result); out != before.String() || !strings.Contains(out, "::1") {
+				t.Errorf("%s, %s: the rule changed the report, or the address is not in it:\n%s", name, shape, out)
 			}
-			for _, added := range []string{"## ", ": :1", "\n: :"} {
-				if i := strings.Index(out, added); i >= 0 {
-					t.Errorf("%s, %s: a blank was added in %q", name, shape, contextAround(out, i))
-				}
+		}
+
+		page := render(t, &HTMLReporter{IncludeCSS: true}, result)
+		if !strings.Contains(page, "::1") {
+			t.Errorf("html, %s: the page does not show the address:\n%s", shape, page)
+		}
+		for _, added := range []string{"## ", ": :"} {
+			if i := strings.Index(page, added); i >= 0 {
+				t.Errorf("html, %s: a blank was added in %q", shape, contextAround(page, i))
 			}
 		}
 	}
@@ -114,14 +98,12 @@ func TestAnOrdinaryReportIsLeftAsItIs(t *testing.T) {
 	}
 }
 
-// TestTheMarkCheckFindsAMark is the control for logMarksIn.
-func TestTheMarkCheckFindsAMark(t *testing.T) {
-	for _, out := range []string{"a\n  ::b\n", "a ##[b]\n", "a ##Vso[b]\n", "##teamcity[a]"} {
-		if len(logMarksIn(out)) == 0 {
-			t.Errorf("logMarksIn finds nothing in %q", out)
-		}
-	}
-	if found := logMarksIn("a\n  : :b\na ## [b] a::b\n"); len(found) > 0 {
-		t.Errorf("logMarksIn finds %q in text that holds no mark", found)
+// TestAPageThatCannotBeRenderedIsNotWritten covers a template that fails after its
+// first letter.
+func TestAPageThatCannotBeRenderedIsNotWritten(t *testing.T) {
+	halfway := template.Must(template.New("page").Parse("a{{.NoSuchField}}"))
+	var out strings.Builder
+	if err := writePage(&out, halfway, scannedResult()); err == nil || out.Len() > 0 {
+		t.Errorf("writePage returned %v and wrote %q", err, out.String())
 	}
 }

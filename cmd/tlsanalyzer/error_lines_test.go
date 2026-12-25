@@ -22,6 +22,8 @@ func writeTestFile(t *testing.T, name, text string) string {
 // TestNoErrorHoldsAMark runs the command line with a mark of sanitize.LogText in
 // each place an error repeats: a flag, the value of a flag, a name, a path, and
 // what a policy file holds.
+//
+// It fails without rootCmd.SetErr(errorLines{}) in main.go.
 func TestNoErrorHoldsAMark(t *testing.T) {
 	const given = "##vso[a]b"
 	const shown = "## vso[a]b"

@@ -18,24 +18,28 @@ import (
 )
 
 // TestNoScanOutputHoldsAMark runs whole scans of a server on this machine. The
-// marks of sanitize.LogText stand in the names of its certificate and in the
-// name of the policy.
+// marks of sanitize.LogText stand in the names of its certificate, in the name of
+// the policy, in the value of --sni, and in the names of the policy file, the
+// targets file and the report.
+//
+// It fails when main.go prints policyFile, targetsFile, outputFile or sni to
+// stderr as it is.
 func TestNoScanOutputHoldsAMark(t *testing.T) {
 	const given = "::a ##vso[a]b"
 	const blank, escaped = "## vso[a]b", `\u0023\u0023vso[a]b`
 
 	server := serveNamed(t, given)
-	policy := writeTestFile(t, "policy.yaml", "name: '"+given+"'\nrules:\n  quantum:\n    minQuantumScore: 100\n")
+	policy := writeTestFile(t, "##vso[a]b.yaml", "name: '"+given+"'\nrules:\n  quantum:\n    minQuantumScore: 100\n")
 	// Nothing listens on port 1, so the second target is reported as not scanned.
-	targets := writeTestFile(t, "targets.txt", server+"\n127.0.0.1:1\n")
+	targets := writeTestFile(t, "##vso[a]b.txt", server+"\n127.0.0.1:1\n")
 
 	for format, shown := range map[string]string{
 		"text": blank, "html": blank, "json": escaped, "sarif": escaped, "cbom": escaped,
 	} {
 		t.Run(format, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "report")
-			one := executeCLI(t, "--format", format, "--policy-file", policy, server)
-			two := executeCLI(t, "--format", format, "--policy-file", policy, "--targets", targets, "--output", path)
+			path := filepath.Join(t.TempDir(), "##vso[a]b")
+			one := executeCLI(t, "--sni", given, "--format", format, "--policy-file", policy, server)
+			two := executeCLI(t, "--sni", given, "--format", format, "--policy-file", policy, "--targets", targets, "--output", path)
 			written, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
