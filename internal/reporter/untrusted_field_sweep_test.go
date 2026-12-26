@@ -166,6 +166,7 @@ func TestTheSweepCoversTheNotScannedPathToo(t *testing.T) {
 // Newline and tab are the two controls a report legitimately contains. Every
 // other C0 byte, DEL, and every C1 byte is a finding: C1 matters because a
 // single 0x9b is CSI, so stripping ESC alone leaves the same capability behind.
+// A newline that came with a string passes here, and log_text_test.go looks for it.
 func assertNoCursorControl(t *testing.T, format, out string) {
 	t.Helper()
 	for i, r := range out {
@@ -349,8 +350,13 @@ const (
 // payload, by walking the type rather than by listing fields.
 func hostileScanResult(t *testing.T, shape resultShape) *types.ScanResult {
 	t.Helper()
+	return filledScanResult(shape, forgery)
+}
+
+// filledScanResult is hostileScanResult with text in place of the payload.
+func filledScanResult(shape resultShape, text string) *types.ScanResult {
 	result := &types.ScanResult{}
-	fillHostile(reflect.ValueOf(result), 0)
+	fillHostile(reflect.ValueOf(result), text, 0)
 
 	// A few values have to be plausible rather than hostile, because a report
 	// that refuses to render measures nothing. These are all non-string, so they
@@ -370,12 +376,12 @@ func hostileScanResult(t *testing.T, shape resultShape) *types.ScanResult {
 	return result
 }
 
-// fillHostile writes the payload into every settable string reachable from v.
+// fillHostile writes text into every settable string reachable from v.
 //
 // Slices are given one element so their element type is reached; pointers are
 // allocated for the same reason. Depth is bounded because the type graph may be
 // recursive, and a test that hangs is a test nobody runs.
-func fillHostile(v reflect.Value, depth int) {
+func fillHostile(v reflect.Value, text string, depth int) {
 	if depth > 8 || !v.IsValid() {
 		return
 	}
@@ -388,7 +394,7 @@ func fillHostile(v reflect.Value, depth int) {
 			}
 			v.Set(reflect.New(v.Type().Elem()))
 		}
-		fillHostile(v.Elem(), depth+1)
+		fillHostile(v.Elem(), text, depth+1)
 
 	case reflect.Struct:
 		// time.Time carries unexported fields and no string worth forging.
@@ -400,7 +406,7 @@ func fillHostile(v reflect.Value, depth int) {
 			if !f.CanSet() {
 				continue // unexported
 			}
-			fillHostile(f, depth+1)
+			fillHostile(f, text, depth+1)
 		}
 
 	case reflect.Slice:
@@ -408,12 +414,12 @@ func fillHostile(v reflect.Value, depth int) {
 			return
 		}
 		elem := reflect.New(v.Type().Elem()).Elem()
-		fillHostile(elem, depth+1)
+		fillHostile(elem, text, depth+1)
 		v.Set(reflect.Append(reflect.MakeSlice(v.Type(), 0, 1), elem))
 
 	case reflect.Array:
 		for i := 0; i < v.Len(); i++ {
-			fillHostile(v.Index(i), depth+1)
+			fillHostile(v.Index(i), text, depth+1)
 		}
 
 	case reflect.Map:
@@ -422,15 +428,15 @@ func fillHostile(v reflect.Value, depth int) {
 		}
 		m := reflect.MakeMap(v.Type())
 		key := reflect.New(v.Type().Key()).Elem()
-		fillHostile(key, depth+1)
+		fillHostile(key, text, depth+1)
 		val := reflect.New(v.Type().Elem()).Elem()
-		fillHostile(val, depth+1)
+		fillHostile(val, text, depth+1)
 		m.SetMapIndex(key, val)
 		v.Set(m)
 
 	case reflect.String:
 		if v.CanSet() {
-			v.SetString(forgery)
+			v.SetString(text)
 		}
 
 	case reflect.Bool:

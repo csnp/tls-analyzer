@@ -9,18 +9,14 @@ import (
 	"github.com/csnp/qramm-tls-analyzer/pkg/types"
 )
 
-// TestNoReportHoldsAMark renders the result of the sweep, whose every string
-// carries the marks, in every format and both shapes.
+// inEveryReport renders a result whose every string is text, in every format and
+// both shapes, and hands each report to check.
 //
-// Each format also has to show the text in the form the rule gives it, or a
-// report that printed none of the strings would pass.
-//
-// It fails when Report in text.go or writePage in html.go writes its text without
-// sanitize.LogText, and when WriteJSON leaves a number sign as it is.
-func TestNoReportHoldsAMark(t *testing.T) {
-	blank := "## vso[a]"
-	escaped := `\u0023\u0023vso[a]`
-
+// Each report also has to show the text, or one that printed none of the strings
+// would pass: in the form of blank where a person reads the format, and in the form
+// of escaped in JSON, SARIF and CBOM.
+func inEveryReport(t *testing.T, text, blank, escaped string, check func(t *testing.T, out string)) {
+	t.Helper()
 	for name, tc := range map[string]struct {
 		reporter Reporter
 		shown    string
@@ -35,16 +31,46 @@ func TestNoReportHoldsAMark(t *testing.T) {
 	} {
 		for _, shape := range []resultShape{shapeScanned, shapeFailed} {
 			t.Run(name+"/"+string(shape), func(t *testing.T) {
-				out := render(t, tc.reporter, hostileScanResult(t, shape))
-				if sanitize.LogText(out) != out {
-					t.Errorf("the report holds a mark:\n%s", out)
-				}
+				out := render(t, tc.reporter, filledScanResult(shape, text))
+				check(t, out)
 				if !strings.Contains(out, tc.shown) {
 					t.Errorf("the report does not show %q, so none of the strings reached it", tc.shown)
 				}
 			})
 		}
 	}
+}
+
+// TestNoReportHoldsAMark puts the text of the sweep, which carries the marks, into
+// every string.
+//
+// It fails when Report in text.go or writePage in html.go writes its text without
+// sanitize.LogText, and when WriteJSON leaves a number sign as it is.
+func TestNoReportHoldsAMark(t *testing.T) {
+	inEveryReport(t, forgery, "## vso[a]", `\u0023\u0023vso[a]`, func(t *testing.T, out string) {
+		if sanitize.LogText(out) != out {
+			t.Errorf("the report holds a mark:\n%s", out)
+		}
+	})
+}
+
+// TestALineEndInAStringEndsNoLine puts a line feed and a carriage return into
+// every string. No line of a report starts with what stands behind one of them.
+//
+// A page has line breaks of its own around a string, and none inside it. The text
+// report wraps a long text at a blank, so a line can start with any word of it:
+// this text is short enough to stay on one line.
+//
+// It fails when a line of text.go or html.go writes a string with either of them
+// in it, and when WriteJSON leaves one as it is.
+func TestALineEndInAStringEndsNoLine(t *testing.T) {
+	inEveryReport(t, "front\nbehind1\rbehind2", "front behind1 behind2", `front\nbehind1\rbehind2`, func(t *testing.T, out string) {
+		for _, line := range strings.FieldsFunc(out, func(r rune) bool { return r == '\n' || r == '\r' }) {
+			if strings.HasPrefix(strings.TrimSpace(line), "behind") {
+				t.Errorf("a line starts with what stands behind a line end in a string: %q", line)
+			}
+		}
+	})
 }
 
 // TestAWrappedLineDoesNotStartWithTwoColons covers a line that starts where the
