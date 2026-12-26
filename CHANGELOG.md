@@ -78,7 +78,8 @@ field out.
 - No line of a report or an error holds `##[`, `##vso[` or another `##word[`, or
   starts with `::`. The text report, the HTML report and the errors put a blank
   inside, as in `## vso[` and `: :`. JSON, SARIF and CBOM write `#` as `\u0023`,
-  which a JSON reader turns back into `#`.
+  which a JSON reader turns back into `#`. The words of a shell completion
+  request follow the same rule, and print without control characters.
 - The error for a report that cannot be written shows the path of the report
   file by the same rule, and without control characters.
 - The Fix for the quantum readiness score rule (`quantum.minQuantumScore`) used

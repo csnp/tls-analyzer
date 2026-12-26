@@ -326,6 +326,7 @@ func init() {
 
 	// cobra prints the error that a command returns on this stream.
 	rootCmd.SetErr(errorLines{})
+	rootCmd.PersistentPreRun = completionWords
 
 	// Output options
 	rootCmd.Flags().StringVarP(&outputFormat, "format", "f", "text",
