@@ -62,15 +62,55 @@ func TestNoReportHoldsAMark(t *testing.T) {
 // this text is short enough to stay on one line.
 //
 // It fails when a line of text.go or html.go writes a string with either of them
-// in it, and when WriteJSON leaves one as it is.
+// in it, and when WriteJSON leaves one as it is. The test below has the lines that
+// this one never prints.
 func TestALineEndInAStringEndsNoLine(t *testing.T) {
-	inEveryReport(t, "front\nbehind1\rbehind2", "front behind1 behind2", `front\nbehind1\rbehind2`, func(t *testing.T, out string) {
-		for _, line := range strings.FieldsFunc(out, func(r rune) bool { return r == '\n' || r == '\r' }) {
-			if strings.HasPrefix(strings.TrimSpace(line), "behind") {
-				t.Errorf("a line starts with what stands behind a line end in a string: %q", line)
-			}
+	inEveryReport(t, "front\nbehind1\rbehind2", "front behind1 behind2", `front\nbehind1\rbehind2`, noLineStartsBehind)
+}
+
+// TestALineEndBesideAKnownWordEndsNoLine covers the lines that stand in a report
+// only beside a word the tool knows, such as a check that passed. The test above
+// gives every string the same text, so it prints none of them.
+func TestALineEndBesideAKnownWordEndsNoLine(t *testing.T) {
+	const lineEnds = "\nbehind1\rbehind2"
+	for check, shown := range map[types.CheckResult][]string{
+		types.CheckPassed: {"asked", "instead"},
+		types.CheckFailed: {"name", "chain", "instead"},
+	} {
+		for format, rep := range map[string]Reporter{
+			"text": &TextReporter{NoColor: true}, "html": &HTMLReporter{IncludeCSS: true},
+		} {
+			t.Run(string(check)+"/"+format, func(t *testing.T) {
+				result := filledScanResult(shapeScanned, "front")
+				result.Certificate.NameMatch = check
+				result.Certificate.RequestedName = "asked" + lineEnds
+				result.Certificate.NameMismatchReason = "name" + lineEnds
+				result.Certificate.ChainTrust = check
+				result.Certificate.ChainTrustReason = "chain" + lineEnds
+				result.CNSA2Timeline.Findings[0].Status = "prohibited"
+				result.CNSA2Timeline.Findings[0].Replacement = "instead" + lineEnds
+
+				out := render(t, rep, result)
+				noLineStartsBehind(t, out)
+				for _, first := range shown {
+					if !strings.Contains(out, first+" behind1 behind2") {
+						t.Errorf("the report does not show the text that begins with %q", first)
+					}
+				}
+			})
 		}
-	})
+	}
+}
+
+// noLineStartsBehind fails the test when a line of a report starts with "behind",
+// the word that both tests above put behind each line end.
+func noLineStartsBehind(t *testing.T, out string) {
+	t.Helper()
+	for _, line := range strings.FieldsFunc(out, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		if strings.HasPrefix(strings.TrimSpace(line), "behind") {
+			t.Errorf("a line starts with what stands behind a line end in a string: %q", line)
+		}
+	}
 }
 
 // TestAWrappedLineDoesNotStartWithTwoColons covers a line that starts where the

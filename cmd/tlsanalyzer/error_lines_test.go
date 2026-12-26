@@ -3,6 +3,8 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,29 +21,27 @@ func writeTestFile(t *testing.T, name, text string) string {
 	return path
 }
 
-// TestNoErrorHoldsAMark runs the command line with a mark of sanitize.LogText in
-// each place an error repeats: a flag, the value of a flag, a name, a path, and
-// what a policy file holds.
-//
-// It fails without rootCmd.SetErr(errorLines{}) in main.go.
-func TestNoErrorHoldsAMark(t *testing.T) {
-	const given = "##vso[a]b"
-	const shown = "## vso[a]b"
-
+// refusedCommands returns command lines that end in an error, with given in each
+// place an error repeats: a flag, the value of a flag, a name, a path, and what a
+// policy file holds.
+func refusedCommands(t *testing.T, given string) map[string][]string {
+	t.Helper()
 	missing := filepath.Join(t.TempDir(), given)
 	folder := filepath.Join(t.TempDir(), given)
 	if err := os.Mkdir(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for name, args := range map[string][]string{
+	inYAML := strconv.Quote(given)
+	return map[string][]string{
 		"an unknown flag":                     {"--" + given},
+		"an unknown short flag":               {"-" + given},
 		"an unknown flag of another command":  {"policies", "--" + given},
 		"a value that is not a number":        {"--timeout", given},
 		"a value that is not true or false":   {"--no-color=" + given},
 		"an unknown format":                   {"--format", given, "host.invalid"},
 		"an unknown policy":                   {"--policy", given, "host.invalid"},
 		"an unknown policy to print":          {"print-policy", given},
-		"two flags that name a policy":        {"--policy", given, "--policy-file", "a", "host.invalid"},
+		"two flags that name a policy":        {"--policy", given, "--policy-file", given, "host.invalid"},
 		"a targets file that is not there":    {"--targets", missing},
 		"a targets file that is a folder":     {"--targets", folder},
 		"a targets file that holds no target": {"--targets", writeTestFile(t, given, "# a\n")},
@@ -50,11 +50,21 @@ func TestNoErrorHoldsAMark(t *testing.T) {
 		},
 		"an output file in no folder":         {"--output", filepath.Join(missing, "a"), "host.invalid"},
 		"a policy file that is not there":     {"--policy-file", missing, "host.invalid"},
-		"a policy file that defines no rules": {"--policy-file", writeTestFile(t, "a", "name: '"+given+"'\n"), "host.invalid"},
+		"a policy file that defines no rules": {"--policy-file", writeTestFile(t, "a", "name: "+inYAML+"\n"), "host.invalid"},
 		"a policy file that holds another key": {
-			"--policy-file", writeTestFile(t, "a", "name: a\n'"+given+"': b\n"), "host.invalid",
+			"--policy-file", writeTestFile(t, "a", "name: a\n"+inYAML+": b\n"), "host.invalid",
 		},
-	} {
+	}
+}
+
+// TestNoErrorHoldsAMark gives each of refusedCommands a mark of sanitize.LogText.
+//
+// It fails without rootCmd.SetErr(errorLines{}) in main.go.
+func TestNoErrorHoldsAMark(t *testing.T) {
+	const given = "##vso[a]b"
+	const shown = "## vso[a]b"
+
+	for name, args := range refusedCommands(t, given) {
 		t.Run(name, func(t *testing.T) {
 			run := executeCLI(t, args...)
 			if run.err == nil {
@@ -65,6 +75,33 @@ func TestNoErrorHoldsAMark(t *testing.T) {
 			}
 			if !strings.Contains(run.stderr, shown) {
 				t.Errorf("stderr does not show %q: %q", shown, run.stderr)
+			}
+		})
+	}
+}
+
+// TestALineEndInAValueEndsNoErrorLine gives each of refusedCommands a line feed and
+// a carriage return. No line of the output starts with what stands behind one of
+// them, so a value cannot add a line to an error.
+//
+// It fails when an error in main.go repeats a value without sanitize.ForReport.
+func TestALineEndInAValueEndsNoErrorLine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no file name holds a line end on Windows")
+	}
+	for name, args := range refusedCommands(t, "zero\nbehind1\rbehind2") {
+		t.Run(name, func(t *testing.T) {
+			run := executeCLI(t, args...)
+			if run.err == nil {
+				t.Fatalf("%q was accepted, and printed:\n%s", args, run.stdout)
+			}
+			if !strings.Contains(run.stderr, "zero") {
+				t.Errorf("stderr does not show the value: %q", run.stderr)
+			}
+			for _, line := range strings.FieldsFunc(run.stdout+run.stderr, func(r rune) bool { return r == '\n' || r == '\r' }) {
+				if strings.HasPrefix(strings.TrimSpace(line), "behind") {
+					t.Errorf("a line starts with what stands behind a line end in the value: %q", run.stderr)
+				}
 			}
 		})
 	}
